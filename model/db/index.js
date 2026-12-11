@@ -1,17 +1,21 @@
-import { saveMessage_id, findMessage_id, message_id_table } from './message_id.js'
-import { saveUser_id, findUser_id, updateUser_id, user_id_table } from './user_id.js'
-import { saveGroup_id, findGroup_id, updateGroup_id, group_id_table } from './group_id.js'
+import { fileURLToPath } from 'node:url'
+import { sequelize } from './base.js'
+import { migrateLegacyDatabase } from './migrateLegacy.js'
+import { saveMessageId, findMessageId, updateMessageId, deleteMessageId, messageIdTable } from './messageId.js'
+import { saveUserId, findUserId, updateUserId, deleteUserId, userIdTable } from './userId.js'
+import { saveGroupId, findGroupId, updateGroupId, deleteGroupId, groupIdTable } from './groupId.js'
+
+await sequelize.authenticate()
+await sequelize.sync()
+for (const model of [userIdTable, groupIdTable, messageIdTable]) {
+  const table = model.getTableName()
+  await sequelize.query(`CREATE TRIGGER IF NOT EXISTS "${table}_int32_limit" AFTER INSERT ON "${table}" WHEN NEW.id > 2147483647 BEGIN SELECT RAISE(ABORT, 'int32 id limit reached'); END`)
+}
+await migrateLegacyDatabase(fileURLToPath(new URL('./data.db', import.meta.url)))
 
 export {
-  saveMessage_id,
-  findMessage_id,
-  saveUser_id,
-  findUser_id,
-  updateUser_id,
-  saveGroup_id,
-  findGroup_id,
-  updateGroup_id,
-  message_id_table,
-  user_id_table,
-  group_id_table
+  saveMessageId, findMessageId, updateMessageId, deleteMessageId,
+  saveUserId, findUserId, updateUserId, deleteUserId,
+  saveGroupId, findGroupId, updateGroupId, deleteGroupId,
+  messageIdTable, userIdTable, groupIdTable
 }

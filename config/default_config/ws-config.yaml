@@ -20,19 +20,57 @@ onlyReplyAt:
     prefix:
       - 单独连接示例前缀,ws_name是对应的连接名字
 
-# 连接服务列表
-# name: 连接名字  请保证每个名字都不相同,否则会出问题
-# address: 连接地址
-# type: 连接类型
-# reconnectInterval: 重连间隔 单位:秒
-# maxReconnectAttempts: 最大连接次数 0 为无限制
-# accessToken: 鉴权token
-# accessKey: 鉴权token的前缀 比如Bearer 默认为Token
-# uin: 绑定的Bot账号，支持 all（不区分大小写，默认排除 stdin）
-# excludeUin: 当 uin 为 all 时要排除的账号列表
+# 连接类型配置版本。2 使用 3 表示正向 HTTP，4 表示反向 HTTP。
+connectionTypeVersion: 2
+
+# 每项的 name 必须唯一。示例默认关闭，填写实际地址和账号后将对应项的 closed 改为 false。
+# uin 为 Bot 账号，TRSS-Yunzai 需要显式填写。支持单个账号、账号列表或 all。
+# all 不区分大小写，自动排除 stdin。仅在 uin 为 all 时使用 excludeUin。
+# 反向连接使用 all 时按在线账号分别上报。正向服务若按账号分别监听，每个服务需使用不同端口。
+# accessToken 为空表示不配置 Token。accessKey 是 Authorization 的前缀，默认 Token，也可填写 Bearer。
+# messagePostFormat 为单连接上报格式，1 为 CQ 字符串，2 为消息段数组。省略时继承顶层配置。
 servers:
-  - name: ws_name
-    address: ws_address
+  # 反向 WebSocket，由插件连接对端 WebSocket 服务。
+  - name: reverse-ws
     type: 1
+    address: "ws://127.0.0.1:8080/onebot/v11/ws"
+    uin: all
+    # 在此列出需要排除的 Bot 账号，例如 ["123456789"]。
+    excludeUin: []
+    closed: true
+    # 断线重连间隔，单位为秒。两个重连字段仅适用于反向 WebSocket。
     reconnectInterval: 5
+    # 最大重连次数，0 表示无限制。
     maxReconnectAttempts: 0
+    accessToken: ""
+    accessKey: Token
+    messagePostFormat: 2
+
+  # 正向 WebSocket，由插件监听。这里填写主机和端口。
+  - name: forward-ws
+    type: 2
+    address: "127.0.0.1:6700"
+    uin: "123456789"
+    closed: true
+    accessToken: ""
+    accessKey: Token
+    messagePostFormat: 2
+
+  # 正向 HTTP，由插件监听并接收 API 请求。这里填写主机和端口。
+  - name: forward-http
+    type: 3
+    address: "127.0.0.1:5700"
+    uin: "123456789"
+    closed: true
+    accessToken: ""
+    accessKey: Token
+    # 请求头大小上限，单位为字节，仅适用于正向 HTTP，默认 8192。
+    maxHeaderSize: 8192
+
+  # 反向 HTTP，由插件向指定 URL POST 上报事件。
+  - name: reverse-http
+    type: 4
+    address: "http://127.0.0.1:5701/onebot/event"
+    uin: "123456789"
+    closed: true
+    messagePostFormat: 2

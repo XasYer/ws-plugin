@@ -1,6 +1,6 @@
 import plugin from '../../../lib/plugins/plugin.js'
 import { htmlCache, toImg } from '../model/index.js'
-import { findUser_id } from '../model/db/index.js'
+import { findUserId } from '../model/db/index.js'
 
 const getMsgReg = new RegExp('^#ws查看\s*([0-9]+)$')
 export class HandlerTools extends plugin {
@@ -35,7 +35,7 @@ export class HandlerTools extends plugin {
   }
 
   async wsFindUserId(where, order) {
-    return await findUser_id(where, order)
+    return await findUserId(where, order)
   }
 
   /**

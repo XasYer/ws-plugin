@@ -1,191 +1,104 @@
-import { sendSocketList, Config, Version } from '../../components/index.js'
-import { makeOneBotReportMsg, setLatestMsg, setMsg, getGroup_id, getUser_id, matchUin } from '../../model/index.js'
+import { Config, Version } from '../../components/index.js'
+import { makeOneBotReportMsg, setLatestMsg, setMsg, getGroupId, getUserId } from '../../model/index.js'
+import { getEventTime, getReportConnections, isEventAllowed, wrapEventReply } from '../../model/eventReport.js'
 import _ from 'lodash'
 import cfg from '../../../../lib/config/config.js'
 
 Bot.on('message', async e => {
-  if (!e.user_id) return false
-  // 被禁言或者全体禁言
-  if (Config.muteStop && (e.group?.mute_left > 0 || e.group?.all_muted)) return false
-  // 临时会话
-  if (Config.tempMsgReport && e.post_type === 'post_type' && e.message_type === 'private' && e.sub_type === 'group') return false
-  // 如果没有已连接的Websocket
-  if (sendSocketList.length == 0) return false
-  if (e.group_id) {
-    // 判断云崽白名单群
-    const whiteGroup = Config.whiteGroup
-    if (Array.isArray(whiteGroup) && whiteGroup.length > 0) {
-      if (!whiteGroup.some(i => i == e.group_id)) return false
-    }
-    // 判断插件白名单群
-    const yesGroup = Config.yesGroup
-    if (Array.isArray(yesGroup) && yesGroup.length > 0) {
-      if (!yesGroup.some(i => i == e.group_id)) return false
-    }
-    // 判断云崽黑名单群
-    const blackGroup = Config.blackGroup
-    if (Array.isArray(blackGroup) && blackGroup.length > 0) {
-      if (blackGroup.some(i => i == e.group_id)) return false
-    }
-    // 判断插件黑名单群
-    const noGroup = Config.noGroup
-    if (Array.isArray(noGroup) && noGroup.length > 0) {
-      if (noGroup.some(i => i == e.group_id)) return false
-    }
+  if (!e.user_id || !isEventAllowed(e)) return false
+  const isPrivate = e.message_type === 'private'
+  if (Config.tempMsgReport && isPrivate && e.sub_type === 'group') return false
+  if (Array.isArray(Config.noMsgStart) && e.message?.[0]?.type === 'text' &&
+    Config.noMsgStart.some(prefix => e.message[0].text.startsWith(prefix))) return false
+
+  const connections = getReportConnections(e.self_id)
+  if (!connections.length) return false
+
+  const time = getEventTime(e.time)
+  if (e.guild_id || e.bot?.adapter?.id === 'QQBot' || e.bot?.adapter?.id === 'QQGuild' || e.adapter === 'QQBot' || e.adapter === 'QQGuild') {
+    const targetId = e.group_id ?? (e.guild_id != null && e.channel_id != null ? `qg_${e.guild_id}-${e.channel_id}` : e.user_id)
+    const type = e.group_id != null || e.guild_id != null ? 'group' : e.message_type
+    setLatestMsg(e.self_id, type, targetId, { time, message_id: e.message_id, reply: e.reply?.bind(e) })
   }
-  // 判断云崽黑名单QQ
-  if (e.user_id && Array.isArray(Config.blackQQ)) {
-    if (Config.blackQQ.some(i => i == e.user_id)) return false
-  }
-  // 判断插件前缀
-  if (Array.isArray(Config.noMsgStart) && Config.noMsgStart.length > 0) {
-    if (e.message?.[0]?.type === 'text') {
-      if (Config.noMsgStart.some(i => e.message[0].text.startsWith(i))) return false
-    }
-  }
-  let isMaster = e.isMaster
-  if (Version.isTrss) {
-    if (e.user_id && cfg.master[e.self_id]?.includes(String(e.user_id))) {
-      isMaster = true
-    }
-  }
-  const message_id = Math.floor(Math.random() * Math.pow(2, 32)) | 0
-  const self_id = await getUser_id({ user_id: e.self_id })
-  const user_id = await getUser_id({ user_id: e.user_id })
-  const time = (new Date(e.time)).getTime() || Math.floor(Date.now() / 1000)
-  let msg = {
-    time: e.time,
+
+  if ((!isPrivate && e.message_type !== 'group') || !e.message?.length) return false
+  const message = {
+    time,
     message_id: e.message_id,
     message: _.cloneDeep(e.message),
     rand: e.rand,
     seq: e.seq,
     source: e.source,
     user_id: e.user_id,
+    group_id: isPrivate ? undefined : e.group_id,
     self_id: e.self_id,
-    isMaster,
-    param: {
-      time,
-      self_id,
-      post_type: e.post_type,
-      message_type: e.message_type,
-      sub_type: e.sub_type || e.message_type == 'group' ? 'normal' : 'friend',
-      message_id,
-      user_id,
-      font: 0,
-      sender: {
-        user_id,
-        nickname: e.sender.nickname,
-        card: e.sender.card,
-        sex: e.sender.sex || 'unknown',
-        role: e.sender.role || 'member'
-      }
+    isPrivate,
+    isMaster: e.isMaster || (Version.isTrss && cfg.master?.[e.self_id]?.includes(String(e.user_id)))
+  }
+  if (!onlyReplyAt(message, 'yz')) return false
+
+  const replyFilters = Config.onlyReplyAt
+  const filteredMessages = new Map()
+  const reports = []
+  for (const connection of connections) {
+    const filter = replyFilters?.[connection.other?.rawName || connection.name] ?? replyFilters
+    if (!filteredMessages.has(filter)) {
+      const filtered = filter?.enable
+        ? onlyReplyAt({ ...message, message: _.cloneDeep(message.message), onlyReplyAt: filter }, 'ws')
+        : message
+      filteredMessages.set(filter, filtered)
+    }
+    const filtered = filteredMessages.get(filter)
+    if (filtered) reports.push({ connection, filtered })
+  }
+  if (!reports.length) return false
+
+  const [selfId, userId, groupId, contact] = await Promise.all([
+    getUserId({ user_id: e.self_id }),
+    getUserId({ user_id: e.user_id }),
+    isPrivate ? undefined : getGroupId({ group_id: e.group_id }),
+    isPrivate ? e.bot?.pickFriend?.(e.user_id) : e.bot?.pickMember?.(e.group_id, e.user_id)
+  ])
+  const avatar = await contact?.getAvatarUrl?.()
+  const param = {
+    time,
+    self_id: selfId,
+    post_type: e.post_type,
+    message_type: e.message_type,
+    sub_type: e.sub_type ?? (isPrivate ? 'friend' : 'normal'),
+    message_id: null,
+    user_id: userId,
+    group_id: groupId,
+    avatar: avatar || undefined,
+    font: 0,
+    sender: {
+      user_id: userId,
+      nickname: e.sender?.nickname,
+      card: e.sender?.card,
+      sex: e.sender?.sex || 'unknown',
+      role: e.sender?.role || 'member'
     }
   }
-  if (e.guild_id || e.bot?.adapter?.id === 'QQBot' || e.bot?.adapter?.id === 'QQGuild' || e.adapter == 'QQBot' || e.adapter == 'QQGuild') {
-    setLatestMsg(e.group_id || e.user_id, { time, message_id: e.message_id, reply: e.reply })
+
+  wrapEventReply(e)
+  let mapping
+  const saveMapping = values => {
+    mapping ??= setMsg(values)
+    return mapping
   }
-  let userInfo
-  if (e.message_type == 'group') {
-    const group_id = await getGroup_id({ group_id: e.group_id })
-    msg.group_id = e.group_id
-    msg.param.group_id = group_id
-    userInfo = await e.bot?.pickMember?.(e.group_id, e.user_id)
-  } else if (e.message_type == 'private') {
-    userInfo = await e.bot?.pickFriend?.(e.user_id)
-    msg.isPrivate = true
-  } else {
-    return false
-  }
-  const avatar = await userInfo?.getAvatarUrl?.()
-  if (avatar) {
-    msg.param.avatar = avatar
-  }
-  // 判断云崽前缀
-  msg = onlyReplyAt(msg, 'yz')
-  if (!msg) return false
-  for (const i of sendSocketList) {
-    if (i.status == 1) {
-      msg.onlyReplyAt = Config.onlyReplyAt[i.other.rawName || i.name] || Config.onlyReplyAt
-      const tmpMsg = onlyReplyAt(_.cloneDeep(msg), 'ws')
-      if (!tmpMsg) continue
-      let reportMsg = null
-      switch (Number(i.type)) {
-        case 1:
-        case 2:
-        case 6:
-          if (!matchUin(i.uin, e.self_id, i.other?.excludeUin)) continue
-          e.reply = reply(e)
-          tmpMsg.messagePostFormat = i.other?.messagePostFormat || Config.messagePostFormat
-          reportMsg = await makeOneBotReportMsg(tmpMsg)
-          break
-        default:
-          break
-      }
-      if (reportMsg) i.ws.send(reportMsg)
+  const payloads = new Map()
+  for (const { connection, filtered } of reports) {
+    if (connection.status !== 1) continue
+    const format = connection.other?.messagePostFormat || Config.messagePostFormat
+    if (!payloads.has(filtered)) payloads.set(filtered, new Map())
+    const byFormat = payloads.get(filtered)
+    if (!byFormat.has(format)) {
+      byFormat.set(format, await makeOneBotReportMsg({ ...filtered, group: e.group, param, messagePostFormat: format }, saveMapping))
     }
+    const payload = byFormat.get(format)
+    if (payload && connection.status === 1) connection.ws.send(payload)
   }
 })
-
-function reply (e) {
-  if (!Version.isTrss) {
-    const replyNew = e.reply
-    return async function () {
-      const ret = await replyNew.apply(this, arguments)
-      if (ret) {
-        setMsg({
-          message_id: ret.message_id,
-          time: ret.time,
-          seq: ret.seq,
-          rand: ret.rand,
-          user_id: e.user_id,
-          group_id: e.group_id,
-          onebot_id: Math.floor(Math.random() * Math.pow(2, 32)) | 0
-        })
-      }
-      return ret
-    }
-  } else {
-    if (e.bot?.version?.name == 'ICQQ') {
-      let replyNew
-      if (e.reply) {
-        replyNew = e.reply
-      } else {
-        replyNew = msg => {
-          if (e.isGroup) {
-            if (e.group?.sendMsg) {
-              return e.group.sendMsg(msg)
-            } else {
-              return e.bot.pickGroup(e.group_id).sendMsg(msg)
-            }
-          } else {
-            if (e.friend?.sendMsg) {
-              return e.friend.sendMsg(msg)
-            } else {
-              return e.bot.pickFriend(e.user_id).sendMsg(msg)
-            }
-          }
-        }
-      }
-      return async function () {
-        const ret = await replyNew.apply(this, arguments)
-        if (ret) {
-          setMsg({
-            message_id: ret.message_id,
-            time: ret.time,
-            seq: ret.seq,
-            rand: ret.rand,
-            user_id: e.user_id,
-            group_id: e.group_id,
-            onebot_id: Math.floor(Math.random() * Math.pow(2, 32)) | 0
-          })
-        }
-        return ret
-      }
-    }
-    // 暂时先不处理其他协议
-    return e.reply
-  }
-}
 
 function onlyReplyAt (e, type) {
   if (!e.message) return false

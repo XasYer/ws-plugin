@@ -1,64 +1,73 @@
-/**
- * cq码转换Msg
- * @param {*} cq
- */
+const escapeCharacters = {
+  '&': '&amp;',
+  '[': '&#91;',
+  ']': '&#93;',
+  ',': '&#44;'
+}
+
+const unescapeCharacters = {
+  '&amp;': '&',
+  '&#91;': '[',
+  '&#93;': ']',
+  '&#44;': ','
+}
+
+function escapeCQ (value, isParameter = false) {
+  return String(value).replace(isParameter ? /[&\[\],]/g : /[&\[\]]/g, char => escapeCharacters[char])
+}
+
+function unescapeCQ (value, isParameter = false) {
+  const pattern = isParameter ? /&amp;|&#91;|&#93;|&#44;/g : /&amp;|&#91;|&#93;/g
+  return value.replace(pattern, entity => unescapeCharacters[entity])
+}
+
 function CQToMsg (cq) {
-  let msg = []
-  let matches = cq.matchAll(/(\[CQ:(.*?),(.*?)\]|.)/gs)
-  let text = ''
-  for (const match of matches) {
-    if (match[2]) {
-      if (text) {
-        msg.push({
-          type: 'text',
-          data: {
-            text
-          }
-        })
-        text = ''
-      }
-      let type = match[2]
-      let data = {}
-      let pairs = match[3].split(',')
-      for (const pair of pairs) {
-        let [key, value] = pair.split('=')
-        data[key] = value
-      }
-      msg.push({ type, data })
-    } else {
-      text += match[0]
+  const msg = []
+  const pattern = /\[CQ:([^,\[\]]+)((?:,[^\[\]]*)?)\]/g
+  let textStart = 0
+  let match
+
+  while ((match = pattern.exec(cq)) !== null) {
+    const pairs = match[2] ? match[2].slice(1).split(',') : []
+    if (pairs.some(pair => pair.indexOf('=') <= 0)) continue
+
+    if (match.index > textStart) {
+      msg.push({ type: 'text', data: { text: unescapeCQ(cq.slice(textStart, match.index)) } })
     }
+
+    const data = {}
+    for (const pair of pairs) {
+      const separator = pair.indexOf('=')
+      const key = pair.slice(0, separator)
+      Object.defineProperty(data, key, {
+        value: unescapeCQ(pair.slice(separator + 1), true),
+        enumerable: true,
+        writable: true,
+        configurable: true
+      })
+    }
+    msg.push({ type: match[1], data })
+    textStart = pattern.lastIndex
   }
-  if (text) {
-    msg.push({
-      type: 'text',
-      data: {
-        text
-      }
-    })
+
+  if (textStart < cq.length) {
+    msg.push({ type: 'text', data: { text: unescapeCQ(cq.slice(textStart)) } })
   }
   return msg
 }
 
-/**
- * msg转换cq码
- * @param {*} msg
- * @returns
- */
 function MsgToCQ (msg) {
   let cq = ''
   for (const item of msg) {
     if (item.type === 'text') {
-      cq += item.data.text
+      cq += escapeCQ(item.data.text)
     } else {
-      let data = Object.entries(item.data).map(([key, value]) => `${key}=${value}`).join(',')
-      cq += `[CQ:${item.type},${data}]`
+      const params = Object.entries(item.data)
+        .map(([key, value]) => `${key}=${escapeCQ(value, true)}`)
+      cq += `[CQ:${item.type}${params.length ? `,${params.join(',')}` : ''}]`
     }
   }
   return cq
 }
 
-export {
-  CQToMsg,
-  MsgToCQ
-}
+export { CQToMsg, MsgToCQ }

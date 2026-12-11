@@ -1,55 +1,27 @@
-import { dirname, resolve } from 'path'
-import { fileURLToPath } from 'url'
-import TaskQueue from './TaskQueue.js'
-import fs from 'fs'
-import YAML from 'yaml'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { serialize, deserialize } from 'node:v8'
 import { Sequelize, DataTypes, Op } from 'sequelize'
 
-const dbDirectory = dirname(fileURLToPath(import.meta.url))
+const directory = dirname(fileURLToPath(import.meta.url))
 const sequelize = new Sequelize({
   dialect: 'sqlite',
-  storage: resolve(dbDirectory, 'data.db'),
+  storage: resolve(directory, 'data-v3.db'),
   logging: false
 })
 
-await sequelize.authenticate()
-
-// ReferenceError: Cannot access 'Config' before initialization 呜呜
-function getConfig (key) {
-  let defConfig, config
-  try {
-    defConfig = YAML.parse(
-      fs.readFileSync('./plugins/ws-plugin/config/default_config/msg-config.yaml', 'utf8')
-    )[key]
-    config = YAML.parse(
-      fs.readFileSync('./plugins/ws-plugin/config/config/msg-config.yaml', 'utf8')
-    )[key]
-    config = Number(config)
-  } catch (error) { }
-  return typeof config === 'number' ? config : defConfig
+function encode (value) {
+  return value == null ? null : serialize(value).toString('base64')
 }
-const taskQueueConfig = getConfig('taskQueue')
-let shouldCancel = false
-let executeSync
 
-if (taskQueueConfig > 0) {
-  const taskQueue = new TaskQueue(taskQueueConfig)
-  executeSync = (callback) => {
-    if (shouldCancel) {
-      // eslint-disable-next-line prefer-promise-reject-errors
-      return Promise.reject('Cancelled')
-    }
-    return taskQueue.runTask(callback)
-  }
-} else {
-  executeSync = (callback) => {
-    return callback()
+function decode (value) {
+  return value == null ? null : deserialize(Buffer.from(value, 'base64'))
+}
+
+function checkInt32 (value, name) {
+  if (value != null && (!Number.isInteger(value) || value < -2147483648 || value > 2147483647)) {
+    throw new RangeError(`${name} must be a signed int32`)
   }
 }
 
-export {
-  sequelize,
-  DataTypes,
-  Op,
-  executeSync
-}
+export { sequelize, DataTypes, Op, encode, decode, checkInt32 }

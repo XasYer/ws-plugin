@@ -1,11 +1,13 @@
 import YAML from 'yaml'
 import chokidar from 'chokidar'
 import fs from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import YamlReader from './YamlReader.js'
 import cfg from '../../../lib/config/config.js'
 import _ from 'lodash'
 import { modifyWebSocket } from './WebSocket.js'
 import { cfgSchema } from '../config/system/cfg_system.js'
+import { migrateConnectionTypes } from './configMigration.js'
 
 const Path = process.cwd()
 const Plugin_Name = 'ws-plugin'
@@ -14,6 +16,7 @@ class Config {
   constructor () {
     this.config = {}
     this.oldConfig = {}
+    this.appliedServers = new Map()
     /** 监听文件 */
     this.watcher = { config: {}, defSet: {} }
 
@@ -27,20 +30,50 @@ class Config {
     let pathDef = `${Plugin_Path}/config/default_config/`
     const files = fs.readdirSync(pathDef).filter(file => file.endsWith('.yaml'))
     for (let file of files) {
-      if (!fs.existsSync(`${path}${file}`)) {
-        fs.copyFileSync(`${pathDef}${file}`, `${path}${file}`)
+      const userPath = `${path}${file}`
+      const defaultPath = `${pathDef}${file}`
+      if (!fs.existsSync(userPath)) {
+        if (file === 'ws-config.yaml') {
+          const document = YAML.parseDocument(fs.readFileSync(defaultPath, 'utf8'))
+          document.set('servers', [])
+          fs.writeFileSync(userPath, document.toString(), 'utf8')
+        } else {
+          fs.copyFileSync(defaultPath, userPath)
+        }
+      } else if (file === 'ws-config.yaml') {
+        this.initExistingWsConfig(userPath, defaultPath)
       } else {
-        const config = YAML.parse(fs.readFileSync(`${path}${file}`, 'utf8'))
-        const defConfig = YAML.parse(fs.readFileSync(`${pathDef}${file}`, 'utf8'))
+        const config = YAML.parse(fs.readFileSync(userPath, 'utf8'))
+        const defConfig = YAML.parse(fs.readFileSync(defaultPath, 'utf8'))
         const { differences, result } = this.mergeObjectsWithPriority(config, defConfig)
         if (differences) {
-          fs.copyFileSync(`${pathDef}${file}`, `${path}${file}`)
+          fs.copyFileSync(defaultPath, userPath)
           for (const key in result) {
             this.modify(file.replace('.yaml', ''), key, result[key])
           }
         }
       }
       this.watch(`${path}${file}`, file.replace('.yaml', ''), 'config')
+    }
+  }
+
+  initExistingWsConfig (userPath, defaultPath) {
+    const document = YAML.parseDocument(fs.readFileSync(userPath, 'utf8'))
+    if (document.errors.length) throw document.errors[0]
+    const migrated = migrateConnectionTypes(document)
+    const config = document.toJS()
+    const defaults = YAML.parse(fs.readFileSync(defaultPath, 'utf8'))
+    const { result } = this.mergeObjectsWithPriority(config, defaults)
+    const updated = Object.entries(result).filter(([key, value]) => !_.isEqual(config[key], value))
+    for (const [key, value] of updated) document.set(key, value)
+    if (!migrated && !updated.length) return
+
+    const tempPath = `${userPath}.${randomUUID()}.tmp`
+    try {
+      fs.writeFileSync(tempPath, document.toString(), 'utf8')
+      fs.renameSync(tempPath, userPath)
+    } finally {
+      if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath)
     }
   }
 
@@ -148,11 +181,6 @@ class Config {
   /** 渲染精度 */
   get renderScale () {
     return this.getDefOrConfig('msg-config').renderScale
-  }
-
-  /** 数据库同步锁 */
-  get taskQueue () {
-    return this.getDefOrConfig('msg-config').taskQueue
   }
 
   /** 群管理员变动是否上报 */
@@ -268,6 +296,8 @@ class Config {
         const oldConfig = this.oldConfig[key]
         delete this.oldConfig[key]
         const newConfig = this.getYaml(type, name)
+        const appliedServers = type === 'config' ? new Map(this.appliedServers) : new Map()
+        if (type === 'config') this.appliedServers.clear()
         const object = this.findDifference(oldConfig, newConfig)
         // console.log(object);
         for (const key in object) {
@@ -277,6 +307,7 @@ class Config {
             if (arr[0] !== 'servers') continue
             let data = newConfig.servers[arr[1]]
             if (typeof data === 'undefined') data = oldConfig.servers[arr[1]]
+            if (data && _.isEqual(appliedServers.get(data.name), data)) continue
             const target = {
               type: null,
               data
@@ -366,6 +397,18 @@ class Config {
     let arr = yaml.get(key).slice()
     arr[item] = value
     yaml.set(key, arr)
+  }
+
+  saveAppliedServer (server) {
+    const yaml = new YamlReader(`${Plugin_Path}/config/config/ws-config.yaml`)
+    const servers = yaml.get('servers') || []
+    const existingIndex = servers.findIndex(item => item.name === server.name)
+    const index = existingIndex < 0 ? servers.length : existingIndex
+    servers[index] = server
+    yaml.set('servers', servers)
+    // 命令会直接启动该连接，文件监听器只处理其他变更。
+    this.appliedServers.set(server.name, yaml.get('servers')[index])
+    delete this.config['config.ws-config']
   }
 
   delServersArr (value, name = 'ws-config', type = 'config') {

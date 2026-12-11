@@ -1,6 +1,7 @@
 import WebSocket, { WebSocketServer } from 'ws'
-import { getApiData, lifecycle, heartbeat, getUser_id, isAllUin, isExcludedUin, resolveAllBotId } from '../model/index.js'
+import { getApiData, lifecycle, heartbeat, getUserId, isAllUin, isExcludedUin, resolveAllBotId } from '../model/index.js'
 import { Version, Config } from './index.js'
+import { ApiError, unknownAction } from '../model/api/error.js'
 import express from 'express'
 import http from 'http'
 import fetch from 'node-fetch'
@@ -43,7 +44,7 @@ export default class Client {
     if (!this.self_id && isAllUin(this.uin)) {
       const id = resolveAllBotId(this.other?.excludeUin)
       if (id) {
-        this.self_id = typeof id === 'string' ? await getUser_id({ user_id: id }) : id
+        this.self_id = typeof id === 'string' ? await getUserId({ user_id: id }) : id
       }
     }
     return this.self_id
@@ -71,6 +72,7 @@ export default class Client {
         await this.sendMasterMsg(`${this.name} 连接成功~`)
       }
       const selfId = await this.resolveSelfId()
+      if (this.stopReconnect || this.ws.readyState !== WebSocket.OPEN) return
       this.ws.send(lifecycle(selfId))
       this.status = 1
       this.reconnectCount = 1
@@ -224,11 +226,9 @@ export default class Client {
         }
       },
       close: () => {
-        this.server.close()
-        logger.warn(`[ws-plugin] CQ WebSocket 服务器已关闭: ${this.host}:${this.port}`)
-        for (const i of this.arr) {
-          i.close()
-        }
+        const closed = this.closeServer('CQ WebSocket')
+        for (const connection of this.wss.clients) connection.close()
+        return closed
       }
     }
     this.server.on('error', error => {
@@ -256,7 +256,7 @@ export default class Client {
       const { action } = req.params
       const { query: params } = req
       const data = await this.getData(action, params)
-      res.status(200).json(data || {})
+      res.status(data.retcode === unknownAction ? 404 : 200).json(data)
     })
 
     this.express.post('/:action', async (req, res) => {
@@ -266,17 +266,17 @@ export default class Client {
         ...req.body
       }
       const data = await this.getData(action, params)
-      res.status(200).json(data || {})
+      res.status(data.retcode === unknownAction ? 404 : 200).json(data)
     })
 
     this.express.post('/', async (req, res) => {
-      const { action } = req.body
+      const action = req.body?.action
       const params = {
         ...req.query,
         ...req.body
       }
       const data = await this.getData(action, params)
-      res.status(200).json(data || {})
+      res.status(data.retcode === unknownAction ? 404 : 200).json(data)
     })
 
     this.server.on('error', error => {
@@ -288,10 +288,7 @@ export default class Client {
       logger.mark(`[ws-plugin] HTTP 服务器已启动: ${this.host}:${this.port}`)
     })
     this.ws = {
-      close: () => {
-        this.server.close()
-        logger.warn(`[ws-plugin] 正向HTTP 服务器已关闭: ${this.host}:${this.port}`)
-      }
+      close: () => this.closeServer('正向 HTTP')
     }
   }
 
@@ -321,10 +318,17 @@ export default class Client {
     clearInterval(this.timer)
     clearTimeout(this.reconnectTimer)
     this.reconnectTimer = null
-    if (this.status == 1 || this.status == 3) {
-      this.ws?.close?.()
-      this.status = 0
-    }
+    this.status = 0
+    return this.ws?.close?.()
+  }
+
+  closeServer (name) {
+    return new Promise(resolve => {
+      this.server.close(error => {
+        if (!error) logger.warn(`[ws-plugin] ${name} 服务器已关闭: ${this.host}:${this.port}`)
+        resolve()
+      })
+    })
   }
 
   authorization (req, res, next) {
@@ -354,21 +358,21 @@ export default class Client {
     logger.info(`[ws-plugin] name: ${this.name} 接收到api调用: ${action} 参数: ${log}`)
     let result
     try {
-      logger.debug(`[ws-plugin] name: ${this.name} api: ${action} echo: ${echo} 参数: ${params}`)
       const data = await getApiData(action, params, this.name, this.uin, this.adapter, this.other)
       logger.debug(`[ws-plugin] name: ${this.name} api: ${action} echo: ${echo} 返回值:`, data)
       result = {
         status: 'ok',
         retcode: 0,
-        data,
+        data: data ?? null,
         echo
       }
     } catch (error) {
-      if (!error.noLog) logger.error('ws-plugin出现错误', error)
+      if (!(error instanceof ApiError) && !error?.noLog) logger.error('ws-plugin出现错误', error)
       result = {
         status: 'failed',
-        retcode: -1,
-        msg: error.message,
+        retcode: error instanceof ApiError ? error.retcode : -1,
+        data: null,
+        msg: error?.message || String(error),
         wording: 'ws-plugin获取信息失败',
         echo
       }

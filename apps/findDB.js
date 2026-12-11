@@ -1,71 +1,99 @@
-import { findGroup_id, findUser_id, findMessage_id } from '../model/db/index.js'
+﻿import { findGroupId, findUserId, findMessageId } from '../model/db/index.js'
 import moment from 'moment'
 
-const reg = new RegExp('^#ws查询\s*(.+)$')
+const reg = /^#ws查询\s*(.+)$/
+const groupQuery = { find: findGroupId, integers: ['id', 'custom', 'custom_id'], ids: ['group_id'] }
+const userQuery = { find: findUserId, integers: ['id', 'custom', 'custom_id'], ids: ['user_id'] }
+const messageQuery = { find: findMessageId, integers: ['id', 'seq', 'rand', 'time'], ids: ['message_id', 'user_id', 'group_id'] }
+const queries = new Map([
+  ...['g', '-g', 'group'].map(type => [type, groupQuery]),
+  ...['u', '-u', 'user'].map(type => [type, userQuery]),
+  ...['m', '-m', 'msg', 'msg_id'].map(type => [type, messageQuery])
+])
+
+function parseInteger (value) {
+  const number = Number(value)
+  if (!/^-?\d+$/.test(value) || !Number.isSafeInteger(number)) throw new Error('参数必须为安全整数')
+  return number
+}
+
+function stringId (value) {
+  // 从含中文的命令截出的 Latin-1 字符串可能仍采用双字节存储，V8 序列化会保留这个差异。
+  return /^[\x00-\xff]*$/.test(value) ? Buffer.from(value, 'latin1').toString('latin1') : value
+}
+
+function parseWhere (args, query) {
+  let variants = [{}]
+  for (const arg of args) {
+    const separator = arg.indexOf('=')
+    const key = arg.slice(0, separator)
+    const value = arg.slice(separator + 1)
+    if (separator <= 0 || !value || Object.hasOwn(variants[0], key)) throw new Error(`无效或重复的查询参数 ${arg}`)
+
+    let values
+    if (query.integers.includes(key)) {
+      values = [parseInteger(value)]
+    } else if (query.ids.includes(key)) {
+      if (value.startsWith('string:')) values = [stringId(value.slice(7))]
+      else if (value.startsWith('number:')) values = [parseInteger(value.slice(7))]
+      else if (/^-?(0|[1-9]\d*)$/.test(value) && Number.isSafeInteger(Number(value))) values = [stringId(value), Number(value)]
+      else values = [stringId(value)]
+    } else {
+      throw new Error(`不支持查询字段 ${key}`)
+    }
+    variants = variants.flatMap(where => values.map(id => ({ ...where, [key]: id })))
+  }
+  return variants
+}
 
 export class findDB extends plugin {
-    constructor() {
-        super({
-            name: '[ws-plugin] 查询数据库',
-            dsc: '[ws-plugin] 查询数据库',
-            event: 'message',
-            priority: 1,
-            rule: [
-                {
-                    reg,
-                    fnc: 'findDB'
-                }
-            ]
-        })
+  constructor () {
+    super({
+      name: '[ws-plugin] 查询数据库',
+      dsc: '[ws-plugin] 查询数据库',
+      event: 'message',
+      priority: 1,
+      rule: [{ reg, fnc: 'findDB' }]
+    })
+  }
 
+  async findDB (e) {
+    if (!e.isMaster) return false
+    const match = reg.exec(e.msg)
+    if (!match) return false
+    const [type, ...args] = match[1].trim().split(/\s+/)
+    const query = queries.get(type)
+    if (!query || !args.length) {
+      await e.reply('用法：#ws查询 <u|g|m> 字段=值，例如 #ws查询 m id=1。原始 ID 可加 number: 或 string: 前缀指定类型。', true)
+      return true
     }
-    async findDB(e) {
-        if (!e.isMaster) {
-            return false
-        }
-        const regRet = reg.exec(e.msg)
-        const args = regRet[1].split(' ')
-        let result, callback
-        const type = args.shift()
-        switch (type) {
-            case 'g':
-            case '-g':
-            case 'group':
-                callback = data => findGroup_id(data)
-                break
-            case 'u':
-            case '-u':
-            case 'user':
-                callback = data => findUser_id(data)
-                break
-            case 'm':
-            case '-m':
-            case 'msg':
-            case 'msg_id':
-                callback = data => findMessage_id(data)
-                break
-            default:
-                return false
-        }
-        const where = args.reduce((acc, item) => {
-            let [key, value] = item.split("=")
-            if (key) acc[key] = value
-            return acc
-        }, {})
-        try {
-            result = await callback(where)
-        } catch (error) {
-            logger.error('[ws-plugin]', error)
-            e.reply(`执行失败: ${error.message}`, true)
-            return false
-        }
-        if (result) {
-            result.createdAt = moment(result.createdAt).utcOffset(8).format('YYYY-MM-DD HH:mm:ss')
-            result.updatedAt = moment(result.updatedAt).utcOffset(8).format('YYYY-MM-DD HH:mm:ss')
-        }
-        const str = Object.entries(result).map(([key, value]) => `${key}: ${value}`).join('\n')
-        e.reply(str, true)
+
+    let variants
+    try {
+      variants = parseWhere(args, query)
+    } catch (error) {
+      await e.reply(error.message, true)
+      return true
+    }
+
+    try {
+      let result
+      for (const where of variants) {
+        result = await query.find(where)
+        if (result) break
+      }
+      if (!result) {
+        await e.reply('未找到匹配记录', true)
         return true
+      }
+      for (const field of ['createdAt', 'updatedAt']) {
+        result[field] = moment(result[field]).utcOffset(8).format('YYYY-MM-DD HH:mm:ss')
+      }
+      await e.reply(Object.entries(result).map(([key, value]) => `${key}: ${value}`).join('\n'), true)
+    } catch (error) {
+      logger.error('[ws-plugin]', error)
+      await e.reply(`执行失败: ${error.message}`, true)
     }
-
+    return true
+  }
 }

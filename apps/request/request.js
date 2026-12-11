@@ -1,64 +1,38 @@
-import { sendSocketList, Config, Version } from '../../components/index.js'
-import { matchUin } from '../../model/index.js'
+﻿import { Config } from '../../components/index.js'
+import { getGroupId, getUserId } from '../../model/index.js'
+import { getEventTime, getReportConnections } from '../../model/eventReport.js'
+
+const requestSettings = {
+  'friend.add': 'friendAdd',
+  'group.add': 'groupAdd',
+  'group.invite': 'groupInvite'
+}
 
 Bot.on('request', async e => {
-    if (sendSocketList.length == 0) return false
-    let other = {}
-    switch (e.request_type) {
-        case 'friend':
-            other.request_type = 'friend'
-            switch (e.sub_type) {
-                case 'add':
-                    if (!Config.friendAdd) return false
-                    break;
-                default:
-                    return false
-            }
-            break;
-        case 'group':
-            other.request_type = 'group'
-            other.group_id = e.group_id
-            switch (e.sub_type) {
-                case 'invite':
-                    if (!Config.groupInvite) return false
-                    other.sub_type = 'invite'
-                    break;
-                case 'add':
-                    if (!Config.groupAdd) return false
-                    other.sub_type = 'add'
-                    break;
+  const kind = e.request_type + '.' + e.sub_type
+  if (!Object.hasOwn(requestSettings, kind) || !Config[requestSettings[kind]]) return false
+  const connections = getReportConnections(e.self_id)
+  if (!connections.length) return false
 
-                default:
-                    return false;
-            }
-            break;
-
-        default:
-            return false;
-    }
-
-    let msg = {
-        time: e.time,
-        self_id: e.self_id,
-        post_type: 'request',
-        flag: e.flag,
-        user_id: e.user_id,
-        comment: e.comment,
-        ...other
-    }
-    msg = JSON.stringify(msg)
-    sendSocketList.forEach(i => {
-        if (i.status == 1) {
-            switch (Number(i.type)) {
-                case 1:
-                case 2:
-                case 6:
-                    if (!matchUin(i.uin, e.self_id, i.other?.excludeUin)) return
-                    i.ws.send(msg)
-                    break;
-                default:
-                    break;
-            }
-        }
-    })
+  const isGroup = e.request_type === 'group'
+  const selfId = getUserId({ user_id: e.self_id })
+  const [self_id, user_id, group_id] = await Promise.all([
+    selfId,
+    e.user_id === e.self_id ? selfId : getUserId({ user_id: e.user_id }),
+    isGroup ? getGroupId({ group_id: e.group_id }) : undefined
+  ])
+  const payload = JSON.stringify({
+    time: getEventTime(e.time),
+    self_id,
+    post_type: 'request',
+    request_type: e.request_type,
+    sub_type: isGroup ? e.sub_type : undefined,
+    group_id,
+    flag: e.flag,
+    user_id,
+    comment: e.comment
+  })
+  for (const connection of connections) {
+    if (connection.status === 1) connection.ws.send(payload)
+  }
 })

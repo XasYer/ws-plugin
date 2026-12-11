@@ -1,123 +1,122 @@
 import {
-  saveMessage_id,
-  findMessage_id,
-  findUser_id,
-  saveUser_id,
-  updateUser_id,
-  findGroup_id,
-  saveGroup_id,
-  updateGroup_id
+  saveMessageId,
+  findMessageId,
+  findUserId,
+  saveUserId,
+  updateUserId,
+  findGroupId,
+  saveGroupId,
+  updateGroupId
 } from './db/index.js'
 
-let latestMsg = {}
+const latestMessages = new Map()
+const replyContextTtl = 5 * 60 * 1000
+
+setInterval(() => {
+  const now = Date.now()
+  for (const [key, entry] of latestMessages) {
+    if (entry.expiresAt <= now) latestMessages.delete(key)
+  }
+}, replyContextTtl).unref()
 
 async function getMsg (where, other) {
   if (Object.hasOwnProperty.call(where, 'message_id') && where.message_id == undefined) {
     return null
   }
-  return findMessage_id(where, other)
+  return findMessageId(where, other)
 }
 
 async function setMsg (value) {
-  // 处理数组形式的message_id
-  if (Array.isArray(value.message_id)) {
-    value.message_id = value.message_id[0]
-  }
-
   // 为来自NoneBot的消息补充可能缺失的seq和rand值
-  if (!value.seq) value.seq = Date.now()
-  if (!value.rand) value.rand = Math.floor(Math.random() * 1000000)
+  if (value.seq == null) value.seq = Date.now()
+  if (value.rand == null) value.rand = Math.floor(Math.random() * 1000000)
 
-  await saveMessage_id(value)
+  return saveMessageId(value)
 }
 
-/**
- * 小于五分钟才会返回
- * @param {*} id
- * @returns
- */
-function getLatestMsg (id) {
-  const data = latestMsg[id]
-  if (data && Math.floor(Date.now() / 1000) - data.time < 5 * 60) {
-    return data
-  }
+function getLatestMsg (botId, type, targetId) {
+  if (botId == null || targetId == null) return null
+  const key = JSON.stringify([String(botId), type, String(targetId)])
+  const entry = latestMessages.get(key)
+  if (!entry) return null
+  if (entry.expiresAt > Date.now()) return entry.data
+  latestMessages.delete(key)
   return null
 }
 
-/**
- * 设置对应的id的最新数据
- * @param {string|number} id
- * @param {Object} data
- * @param {number} data.time 一般用于QQBot
- * @param {Function|null} data.reply 一般用于QQBot
- * @param {string} data.message_id 一般用于QQGuild
- */
-function setLatestMsg (id, data) {
-  latestMsg[id] = data
+function setLatestMsg (botId, type, targetId, data) {
+  if (botId == null || targetId == null) return
+  const now = Date.now()
+  const expiresAt = Math.min(now, data.time * 1000) + replyContextTtl
+  if (expiresAt <= now) return
+  const key = JSON.stringify([String(botId), type, String(targetId)])
+  const entry = latestMessages.get(key)
+  if (entry && entry.expiresAt > now && entry.data.time > data.time) return
+  latestMessages.set(key, { data, expiresAt })
 }
 
-async function getUser_id (where) {
+async function getUserId (where) {
   if (where.user_id) {
     if (!isNaN(Number(where.user_id))) {
       return Number(where.user_id)
     }
     where.user_id = String(where.user_id)
   }
-  let data = await findUser_id(where)
+  let data = await findUserId(where)
   if (!data) {
     if (where.user_id) {
-      data = await saveUser_id(where.user_id)
+      data = await saveUserId(where.user_id)
     } else {
-      return where.custom || where.id
+      return where.custom ?? where.id
     }
   }
   if (where.user_id) {
-    return Number(data.custom) || data.id
+    return data.custom_id ?? data.id
   } else {
     return data.user_id
   }
 }
 
-async function setUser_id (where, custom) {
+async function setUserId (where, custom) {
   const user_id = Number(custom)
-  if (isNaN(user_id)) {
+  if (!Number.isInteger(user_id) || user_id < -2147483648 || user_id > 2147483647) {
     return '输入有误,ID应为纯数字'
   }
-  const result = await updateUser_id(where, user_id)
+  const result = await updateUserId(where, user_id)
   if (result[0]) {
     return `修改成功~\n${where.user_id} => ${custom}`
   }
   return '修改失败,未包含此ID'
 }
 
-async function getGroup_id (where) {
+async function getGroupId (where) {
   if (where.group_id) {
     if (!isNaN(Number(where.group_id))) {
       return Number(where.group_id)
     }
     where.group_id = String(where.group_id)
   }
-  let data = await findGroup_id(where)
+  let data = await findGroupId(where)
   if (!data) {
     if (where.group_id) {
-      data = await saveGroup_id(where.group_id)
+      data = await saveGroupId(where.group_id)
     } else {
-      return where.custom || where.id
+      return where.custom ?? where.id
     }
   }
   if (where.group_id) {
-    return Number(data.custom) || data.id
+    return data.custom_id ?? data.id
   } else {
     return data.group_id
   }
 }
 
-async function setGroup_id (where, custom) {
+async function setGroupId (where, custom) {
   const group_id = Number(custom)
-  if (isNaN(group_id)) {
+  if (!Number.isInteger(group_id) || group_id < -2147483648 || group_id > 2147483647) {
     return '输入有误,ID应为纯数字'
   }
-  const result = await updateGroup_id(where, group_id)
+  const result = await updateGroupId(where, group_id)
   if (result[0]) {
     return `修改成功~\n${where.group_id} => ${custom}`
   }
@@ -129,8 +128,8 @@ export {
   setMsg,
   getLatestMsg,
   setLatestMsg,
-  getUser_id,
-  setUser_id,
-  getGroup_id,
-  setGroup_id
+  getUserId,
+  setUserId,
+  getGroupId,
+  setGroupId
 }

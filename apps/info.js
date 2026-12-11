@@ -1,4 +1,4 @@
-import { getGroup_id, getUser_id, setGroup_id, setUser_id } from '../model/index.js'
+import { getGroupId, getUserId, setGroupId, setUserId } from '../model/index.js'
 
 const setReg = new RegExp('^#ws(修改|绑定|bind)群?(id|ID)?\\s*(.+)$')
 
@@ -29,7 +29,7 @@ export class info extends plugin {
 
     }
     async getId(e) {
-        const user_id = await getUser_id({ user_id: e.user_id })
+        const user_id = await getUserId({ user_id: e.user_id })
         const msg = [
             '用户真实id:',
             e.user_id,
@@ -38,7 +38,7 @@ export class info extends plugin {
             user_id,
         ]
         if (e.group_id) {
-            const group_id = await getGroup_id({ group_id: e.group_id })
+            const group_id = await getGroupId({ group_id: e.group_id })
             msg.push(...[
                 '',
                 '群真实id:',
@@ -71,10 +71,10 @@ export class info extends plugin {
         if (type === 'group_id') {
             if (where[type]) {
                 if (e.isMaster) {
-                    result = await setGroup_id(where, custom)
+                    result = await setGroupId(where, custom)
                 }
                 else {
-                    const group_id = await getGroup_id({ group_id: where[type] })
+                    const group_id = await getGroupId({ group_id: where[type] })
                     if (group_id && group_id == e.group_id) {
                         result = '修改失败,未包含此真实id: ' + where[type]
                     } else {
@@ -87,9 +87,9 @@ export class info extends plugin {
             }
         } else {
             if (e.isMaster) {
-                result = await setUser_id(where, custom)
+                result = await setUserId(where, custom)
             } else {
-                const user_id = await getUser_id({ user_id: where[type] })
+                const user_id = await getUserId({ user_id: where[type] })
                 if (user_id && user_id == e.user_id) {
                     result = '修改失败,未包含此真实id: ' + where[type]
                 } else {
@@ -108,13 +108,13 @@ export class info extends plugin {
         if (isGroup) {
             const group_id = bind[e.group_id]
             if (custom == group_id) {
-                e.reply([segment.at(e.user_id), await setGroup_id({ group_id: custom }, e.group_id)])
+                e.reply([segment.at(e.user_id), await setGroupId({ group_id: custom }, e.group_id)])
                 delete bind[e.group_id]
             }
         } else {
             const user_id = bind[e.user_id]
             if (custom == user_id) {
-                e.reply([segment.at(e.user_id), await setUser_id({ user_id: custom }, e.user_id)])
+                e.reply([segment.at(e.user_id), await setUserId({ user_id: custom }, e.user_id)])
                 delete bind[e.user_id]
             }
         }

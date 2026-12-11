@@ -1,5 +1,6 @@
 import plugin from '../../../lib/plugins/plugin.js'
-import { Config, Render, allSocketList, sendSocketList, createWebSocket, isSupportedConnectionType } from '../components/index.js'
+import { Config, Render, allSocketList, createWebSocket, waitForConnection, restartWebSocket, isSupportedConnectionType } from '../components/index.js'
+import { getUnsupportedConnectionLabel, normalizeConnectionType } from '../components/connectionType.js'
 import { toImg, TMP_DIR, isAllUin } from '../model/index.js'
 import lodash from 'lodash'
 import fs from 'fs'
@@ -227,7 +228,7 @@ export class setting extends plugin {
           '连接名字,连接类型\n',
           '---------------------------------\n',
           '连接名字: 用来区分每个连接\n',
-          '连接类型: 1:反向ws连接 2:正向ws连接 5:正向http 6:反向http'
+          '连接类型: 1:反向ws连接 2:正向ws连接 3:正向http 4:反向http'
         ])
         // await this.reply([
         //     '请一次性发送以下参数:\n',
@@ -283,7 +284,7 @@ export class setting extends plugin {
     if (!this.e.msg || !this.e.isMaster) {
       return false
     }
-    const msg = this.e.msg.split(/,|，/g)
+    const msg = this.e.msg.split(/,|，/g).map(value => value.trim())
     let cache = await redis.get('ws-plugin:addWs:' + this.e.user_id)
     let addWsMsg
     if (cache) {
@@ -293,46 +294,17 @@ export class setting extends plugin {
     } else {
       addWsMsg = [...msg]
     }
-    const type = Number(addWsMsg[1])
+    const type = normalizeConnectionType(addWsMsg[1])
     if (!isSupportedConnectionType(type)) {
       await this.reply('格式有误,请检查后重新发送#ws添加连接')
       this.finish('checkAddWs')
       return false
     }
     if (addWsMsg.length == 2) {
-      for (const i of Config.servers) {
-        if (i.name == addWsMsg[0]) {
-          if (isAllUin(i.uin)) {
-            this.reply(`已经有连接名为${addWsMsg[0]}的连接并且已配置为uin: all`)
-            this.finish('checkAddWs')
-            return
-          } else if (Array.isArray(i.uin)) {
-            if (i.uin.some(m => m == this.e.self_id)) {
-              this.reply(`已经有连接名为${addWsMsg[0]}的连接并且已添加uin`)
-              this.finish('checkAddWs')
-              return
-            } else {
-              i.uin.push(Number(this.e.self_id) || this.e.self_id)
-            }
-          } else if (i.uin == this.e.self_id) {
-            this.reply(`已经有连接名为${addWsMsg[0]}的连接并且已添加uin`)
-            this.finish('checkAddWs')
-            return
-          } else {
-            i.uin = [i.uin, Number(this.e.self_id) || this.e.self_id]
-          }
-          try {
-            Config.delServersArr(i.name)
-            Config.modifyarr('ws-config', 'servers', i)
-            this.reply('操作成功~请留意控制台输出~')
-          } catch (error) {
-            logger.error(error)
-            this.reply('操作失败~')
-          } finally {
-            this.finish('checkAddWs')
-          }
-          return
-        }
+      const existing = Config.servers.find(server => server.name === addWsMsg[0])
+      if (existing) {
+        this.finish('checkAddWs')
+        return this.addConnectionAccount(existing, this.e.self_id, type)
       }
       switch (type) {
         case 1:
@@ -357,7 +329,7 @@ export class setting extends plugin {
             'access-token: 访问秘钥'
           ])
           break
-        case 5:
+        case 3:
           await this.reply([
             '请继续发送以下参数,用逗号分割\n',
             '---------------------------------\n',
@@ -367,7 +339,7 @@ export class setting extends plugin {
             'access-token: 访问秘钥'
           ])
           break
-        case 6:
+        case 4:
           await this.reply([
             '请继续发送以下参数,用逗号分割\n',
             '---------------------------------\n',
@@ -393,7 +365,7 @@ export class setting extends plugin {
           config.accessToken = addWsMsg[5]
           break
         case 2:
-        case 5:
+        case 3:
           config.accessToken = addWsMsg[3]
           break
         default:
@@ -407,9 +379,8 @@ export class setting extends plugin {
         const seld_id = this.e.friend?.bot?.uin || this.e.self_id
         config.uin = Number(seld_id) || String(seld_id)
       }
-      await this.addWs(config)
       this.finish('checkAddWs')
-      await redis.del('ws-plugin:addWs:' + this.e.user_id)
+      await this.addWs(config)
     }
     return false
   }
@@ -460,46 +431,98 @@ export class setting extends plugin {
   }
 
   async addWs (msg) {
-    if (Array.isArray(msg) && msg.length != 5 && msg.length != 6 && msg.length != 7) {
+    if (Array.isArray(msg) && (msg.length < 5 || msg.length > 7)) {
       await this.reply('格式有误,请检查后重新发送#ws添加连接')
       return false
-    } else {
-      let value
-      if (Array.isArray(msg)) {
-        value = {
-          name: msg[0],
-          address: msg[1],
-          type: msg[2],
-          reconnectInterval: msg[3],
-          maxReconnectAttempts: msg[4]
-        }
-        if (msg[5]) {
-          value.accessToken = msg[5]
-        }
-      } else {
-        value = msg
-      }
-      let old = Config.servers
-      if (Array.isArray(old) && old.length > 0) {
-        for (const item of old) {
-          if (item.name == value.name) {
-            this.reply(`已经有连接名为${value.name}的连接了\n连接地址为${item.address}\n请删除旧的连接或更改连接名字`)
-            return false
-          }
-          // else if (item.address == value.address) {
-          //     this.reply(`已经有连接地址为${value.address}的连接了\n连接名字为${item.name}\n请删除旧的连接或更改连接地址`)
-          //     return false
-          // }
-        }
-      }
-      try {
-        Config.modifyarr('ws-config', 'servers', value)
-        this.reply('操作成功~请留意控制台输出~')
-      } catch (error) {
-        logger.error(error)
-        this.reply('操作失败~')
-      }
+    }
+    const value = Array.isArray(msg)
+      ? { name: msg[0], address: msg[1], type: msg[2], reconnectInterval: msg[3], maxReconnectAttempts: msg[4], accessToken: msg[5] }
+      : msg
+    if (!value?.name || !value.address || value.address === 'ws_address' || !isSupportedConnectionType(value.type)) {
+      await this.reply('添加失败，请检查连接名称、地址和类型')
+      return false
+    }
+    if (Config.servers.some(server => server.name === value.name)) {
+      await this.reply(`已存在名为「${value.name}」的连接，请使用其他名称`)
+      return false
+    }
+    return this.saveAndStartConnection({ ...value, type: normalizeConnectionType(value.type) })
+  }
+
+  async addConnectionAccount (server, selfId, type) {
+    const unsupported = getUnsupportedConnectionLabel(server.type)
+    if (unsupported) {
+      await this.reply(`连接「${server.name}」${unsupported}`)
+      return false
+    }
+    if (selfId == null || selfId === '') {
+      await this.reply('无法识别当前 Bot 账号')
+      return false
+    }
+    const serverType = normalizeConnectionType(server.type)
+    if (serverType !== type) {
+      await this.reply(`连接「${server.name}」的类型为 ${serverType}，请使用相同类型`)
+      return false
+    }
+    const accounts = (Array.isArray(server.uin) ? server.uin : [server.uin]).filter(id => id != null && id !== '')
+    if (isAllUin(server.uin) || accounts.some(id => String(id) === String(selfId))) {
+      await this.reply(`连接「${server.name}」已包含当前 Bot 账号`)
+      return false
+    }
+    if ((type === 2 || type === 3) && accounts.length) {
+      await this.reply(`连接「${server.name}」已绑定账号。正向服务可用 uin: all 共用监听端口，或用不同端口添加独立连接。`)
+      return false
+    }
+    const uin = accounts.length ? [selfId] : selfId
+    const updated = { ...server, type: serverType, uin: accounts.length ? [...accounts, selfId] : selfId }
+    return this.saveAndStartConnection(updated, { ...updated, uin })
+  }
+
+  async saveAndStartConnection (server, startConfig = server) {
+    try {
+      Config.saveAppliedServer(server)
+    } catch (error) {
+      logger.error(error)
+      await this.reply(`连接「${server.name}」保存失败：${error.message}`)
+      return false
+    }
+    if (server.closed ?? server.close) {
+      await this.reply(`连接「${server.name}」已保存，当前为关闭状态`)
       return true
+    }
+    try {
+      const result = await createWebSocket({ ...startConfig })
+      if (Array.isArray(result) && !result.length && isAllUin(server.uin)) {
+        await this.reply(`连接「${server.name}」已保存，等待 Bot 上线`)
+        return true
+      }
+      const clients = Array.isArray(result) ? result : [result]
+      const outcomes = await Promise.allSettled(clients.map(waitForConnection))
+      const failures = outcomes.flatMap((outcome, index) => outcome.status === 'rejected'
+        ? [`${clients[index]?.name || server.name}：${outcome.reason.message}`]
+        : [])
+      if (failures.length) {
+        const started = outcomes.length - failures.length
+        const state = started ? `启动成功 ${started}/${outcomes.length}` : '启动失败'
+        await this.reply([`连接「${server.name}」已保存，${state}`, ...failures].join('\n'))
+        return false
+      }
+      const state = {
+        1: '已连接',
+        2: 'WebSocket 服务已监听',
+        3: 'HTTP 服务已监听',
+        4: 'HTTP 事件上报已启用，将在收到事件时发送'
+      }[Number(server.type)]
+      const endpoints = clients.flatMap(client => {
+        const address = client.server?.address()
+        return address ? [client.host + ':' + address.port] : []
+      })
+      await this.reply(`连接「${server.name}」${state}${endpoints.length ? `（${endpoints.join('、')}）` : ''}`)
+      return true
+    } catch (error) {
+      logger.error(error)
+      await this.reply(`连接「${server.name}」已保存，启动失败：${error.message}`)
+      return false
     }
   }
 
@@ -507,6 +530,11 @@ export class setting extends plugin {
     let servers = Config.servers
     for (let i = 0; i < servers.length; i++) {
       if (servers[i].name == msg) {
+        const unsupported = getUnsupportedConnectionLabel(servers[i].type)
+        if (unsupported) {
+          await this.reply(`连接「${msg}」${unsupported}`)
+          return true
+        }
         delete servers[i].close
         servers[i].closed = false
         try {
@@ -601,34 +629,30 @@ export class setting extends plugin {
   }
 
   async resetWs (msg) {
-    const targets = sendSocketList.filter(i => i.name == msg || i.other?.rawName == msg)
-    if (targets.length > 0) {
-      for (const i of targets) {
-        i.close()
-        setTimeout(async () => {
-          await createWebSocket({
-            ...i.other,
-            name: i.name,
-            address: i.address,
-            type: i.type,
-            reconnectInterval: i.reconnectInterval,
-            maxReconnectAttempts: i.maxReconnectAttempts,
-            uin: i.uin,
-            accessToken: i.accessToken,
-            accessKey: i.accessKey
-          })
-        }, 500)
-      }
-      this.reply('操作成功~请留意控制台输出~')
+    const enabledServers = new Set(Config.servers
+      .filter(server => !(server.closed ?? server.close) && server.address !== 'ws_address')
+      .map(server => server.name))
+    const targets = allSocketList.filter(client => {
+      const name = client.other?.rawName || client.name
+      return enabledServers.has(name) && (client.name === msg || name === msg)
+    })
+    if (!targets.length) {
+      await this.reply(`没有连接名字为${msg}的连接或已关闭连接`)
       return true
     }
-    this.reply(`没有连接名字为${msg}的连接或已关闭连接`)
+    const results = await Promise.allSettled(targets.map(restartWebSocket))
+    const failures = results.flatMap((result, index) => result.status === 'rejected'
+      ? [`${targets[index].name}：${result.reason.message}`]
+      : [])
+    const successes = results.length - failures.length
+    await this.reply(failures.length ? [`已重建 ${successes}/${results.length} 个连接`, ...failures].join('\n') : `已重建 ${successes} 个连接`)
     return true
   }
 
   async view () {
     const msg = []
-    for (const s of allSocketList) {
+    const unsupported = Config.servers.filter(server => getUnsupportedConnectionLabel(server.type))
+    for (const s of [...allSocketList, ...unsupported]) {
       let status = '已关闭'
       switch (s.status) {
         case 0:
@@ -643,7 +667,8 @@ export class setting extends plugin {
         default:
           break
       }
-      let str = `连接名字: ${s.name}\n连接类型: ${s.type}\n当前状态: ${status}`
+      const type = getUnsupportedConnectionLabel(s.type) ?? s.type
+      let str = `连接名字: ${s.name}\n连接类型: ${type}\n当前状态: ${status}`
       if (!this.e.isGroup && this.e.isMaster) {
         str += `\n连接地址: ${s.address}\nBot账号: ${s.uin}`
         if (msg.length != 0) str = '\n---------------\n' + str

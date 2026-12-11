@@ -1,10 +1,15 @@
 import lodash from 'lodash'
 import { Config } from './components/index.js'
+import { getUnsupportedConnectionLabel, normalizeConnectionType } from './components/connectionType.js'
 
 // 支持锅巴
 export function supportGuoba() {
   let groupList = Array.from(Bot.gl.values())
   groupList = groupList.map(item => item = { label: `${item.group_name}-${item.group_id}`, value: item.group_id })
+  const legacyOptions = [...new Set(Config.servers.map(server => server.type))].flatMap(value => {
+    const label = getUnsupportedConnectionLabel(value)
+    return label ? [{ label, value, disabled: true }] : []
+  })
   return {
     // 插件信息，将会显示在前端页面
     // 如果你的插件没有在插件库里，那么需要填上补充信息
@@ -63,8 +68,9 @@ export function supportGuoba() {
                     options: [
                         { label: '反向ws', value: 1 },
                         { label: '正向ws', value: 2 },
-                        { label: '正向http', value: 5 },
-                        { label: '反向http', value: 6 },
+                        { label: '正向http', value: 3 },
+                        { label: '反向http', value: 4 },
+                        ...legacyOptions,
                          ],
                   },
               },
@@ -272,8 +278,10 @@ export function supportGuoba() {
       ],
       // 获取配置数据方法（用于前端填充显示数据）
       getConfigData() {
+        const ws = Config.getDefOrConfig('ws-config')
+        const servers = ws.servers.map(server => ({ ...server, type: normalizeConnectionType(server.type) }))
         return {
-          ws: Config.getDefOrConfig('ws-config'),
+          ws: { ...ws, servers },
           msg: Config.getDefOrConfig('msg-config'),
           notice: Config.getDefOrConfig('notice-config'),
           request: Config.getDefOrConfig('request-config')
