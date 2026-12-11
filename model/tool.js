@@ -123,10 +123,6 @@ async function SendMusicShare (data) {
   }
 }
 
-function sleep (ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
-
 const TMP_DIR = process.cwd() + '/plugins/ws-plugin/Temp'
 if (!fs.existsSync(TMP_DIR)) fs.mkdirSync(TMP_DIR)
 
@@ -139,19 +135,6 @@ schedule.scheduleJob('0 0 0 * * ?', function () {
     }
   } catch (error) { }
 })
-
-const mimeTypes = {
-  '.html': 'text/html',
-  '.js': 'text/javascript',
-  '.css': 'text/css',
-  '.json': 'application/json',
-  '.png': 'image/png',
-  '.jpg': 'image/jpg',
-  '.gif': 'image/gif',
-  '.ico': 'image/x-icon',
-  '.txt': 'text/plain',
-  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-}
 
 function decodeHtml (html) {
   let map = {
@@ -363,40 +346,6 @@ async function saveImg (data) {
   return path
 }
 
-/**
- * 删除指定路径下的所有文件
- * @param {string} directoryPath 文件夹绝对路径或对于云崽的相对路径
- * @param {boolean} keepDirectory 是否保留传入的文件夹
- */
-function deleteFolder (directoryPath, keepDirectory = false) {
-  try {
-    if (fs.existsSync(directoryPath)) {
-      fs.readdirSync(directoryPath).forEach((file) => {
-        const curPath = join(directoryPath, file)
-        if (fs.lstatSync(curPath).isDirectory()) {
-          deleteFolder(curPath)
-        } else {
-          try {
-            fs.unlinkSync(curPath)
-          } catch (error) {
-            logger.error(`[ws-plugin] 删除文件失败: ${curPath}`, error)
-          }
-        }
-      })
-
-      if (!keepDirectory) {
-        try {
-          fs.rmdirSync(directoryPath)
-        } catch (error) {
-          logger.error(`[ws-plugin] 删除文件夹失败: ${directoryPath}`, error)
-        }
-      }
-    }
-  } catch (error) {
-    logger.error('[ws-plugin] 删除文件失败', error)
-  }
-}
-
 /** 判断 uin 是否为 all（不区分大小写） */
 function isAllUin (uin) {
   return typeof uin === 'string' && uin.trim().toLowerCase() === 'all'
@@ -430,13 +379,10 @@ function resolveAllBotId (excludeUin) {
 
 export {
   SendMusicShare,
-  sleep,
   TMP_DIR,
-  mimeTypes,
   decodeHtml,
   toImg,
   htmlCache,
-  deleteFolder,
   isAllUin,
   isExcludedUin,
   matchUin,

@@ -1,7 +1,7 @@
 import Version from './Version.js'
 import YamlReader from './YamlReader.js'
 import Config from './Config.js'
-import { initWebSocket, createWebSocket, allSocketList, setAllSocketList, sendSocketList, clearWebSocket, modifyWebSocket } from './WebSocket.js'
+import { initWebSocket, createWebSocket, allSocketList, sendSocketList, clearWebSocket, modifyWebSocket, isSupportedConnectionType } from './WebSocket.js'
 import Render from './Render.js'
 const Path = process.cwd()
 export {
@@ -14,7 +14,7 @@ export {
     createWebSocket,
     modifyWebSocket,
     allSocketList,
-    setAllSocketList,
     sendSocketList,
+    isSupportedConnectionType,
     Render
 }

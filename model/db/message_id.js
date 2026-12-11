@@ -1,4 +1,4 @@
-import { sequelize, DataTypes, Op, existSQL, executeSync } from './base.js'
+import { sequelize, DataTypes, Op, executeSync } from './base.js'
 import schedule from 'node-schedule'
 
 const message_id_table = sequelize.define('message_id', {
@@ -48,24 +48,22 @@ async function findMessage_id (where, order = [['createdAt', 'DESC']]) {
   })
 }
 
-if (existSQL) {
-  schedule.scheduleJob('0 30 0 * * ?', async function () {
-    await executeSync(async () => {
-      const staleData = new Date()
-      // TODO 自定义存储时间
-      staleData.setDate(staleData.getDate() - 7)
+schedule.scheduleJob('0 30 0 * * ?', async function () {
+  await executeSync(async () => {
+    const staleData = new Date()
+    // TODO 自定义存储时间
+    staleData.setDate(staleData.getDate() - 7)
 
-      await message_id_table.destroy({
-        where: {
-          createdAt: {
-            [Op.lt]: staleData
-          }
+    await message_id_table.destroy({
+      where: {
+        createdAt: {
+          [Op.lt]: staleData
         }
-      })
-      await sequelize.query('VACUUM')
+      }
     })
+    await sequelize.query('VACUUM')
   })
-}
+})
 
 export {
   message_id_table,

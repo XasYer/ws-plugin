@@ -13,7 +13,7 @@ const Render = {
       console.log('未找到e.runtime，请升级至最新版Yunzai')
     }
 
-    let BotName = Version.isTrss ? 'Trss-Yunzai' : Version.isMiao ? 'Miao-Yunzai' : 'Yunzai-Bot'
+    const BotName = Version.isTrss ? 'TRSS-Yunzai' : 'Miao-Yunzai'
     return e.runtime.render('ws-plugin', path, params, {
       retType: cfg.retType,
       beforeRender ({ data }) {

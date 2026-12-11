@@ -44,11 +44,6 @@ class Config {
     }
   }
 
-  /** 获得yunzai Bot.yaml配置 */
-  get bot () {
-    return cfg.bot
-  }
-
   /** 主人QQ */
   get masterQQ () {
     return cfg.masterQQ
@@ -84,11 +79,6 @@ class Config {
     return this.getDefOrConfig('ws-config').messagePostFormat
   }
 
-  /** 端口 */
-  get wsPort () {
-    return this.getDefOrConfig('ws-config').wsPort
-  }
-
   /** 是否忽略云崽配置文件的仅艾特和前缀,即不需要艾特或前缀即可上报消息 */
   get ignoreOnlyReplyAt () {
     return this.getDefOrConfig('ws-config').ignoreOnlyReplyAt
@@ -96,11 +86,6 @@ class Config {
 
   get onlyReplyAt () {
     return this.getDefOrConfig('ws-config').onlyReplyAt
-  }
-
-  /** gsuid_core上报前缀配置（按bot账号区分） */
-  get gsuidBotPrefix () {
-    return this.getDefOrConfig('ws-config').gsuidBotPrefix || {}
   }
 
   /** 连接列表 */
@@ -135,11 +120,6 @@ class Config {
     return this.getDefOrConfig('msg-config').firstconnectToMaster
   }
 
-  /** 消息存储时间 */
-  get msgStoreTime () {
-    return this.getDefOrConfig('msg-config').msgStoreTime
-  }
-
   /** 禁用群聊列表 */
   get noGroup () {
     return this.getDefOrConfig('msg-config').noGroup
@@ -153,11 +133,6 @@ class Config {
   /** 禁言拦截 */
   get muteStop () {
     return this.getDefOrConfig('msg-config').muteStop
-  }
-
-  /** red 发送伪造转发消息方式 */
-  get redSendForwardMsgType () {
-    return this.getDefOrConfig('msg-config').redSendForwardMsgType
   }
 
   /** 文字转图片是否展示ID */

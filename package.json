@@ -1,13 +1,12 @@
 {
   "name": "ws-plugin",
   "version": "1.0.0",
-  "description": "Yunzai-Bot 的扩展插件",
+  "description": "Miao-Yunzai 和 TRSS-Yunzai 的 OneBot v11 适配插件",
   "main": "index.js",
   "type": "module",
   "dependencies": {
     "express": "^5.2.1",
     "qrcode": "^1.5.4",
-    "silk-wasm": "3.7.1",
     "ws": "^8.20.0"
   },
   "author": "xiaoye12123"

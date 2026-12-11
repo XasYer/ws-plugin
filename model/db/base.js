@@ -3,38 +3,16 @@ import { fileURLToPath } from 'url'
 import TaskQueue from './TaskQueue.js'
 import fs from 'fs'
 import YAML from 'yaml'
+import { Sequelize, DataTypes, Op } from 'sequelize'
 
-let Sequelize; let DataTypes; let sequelize; let Op; let existSQL = true
-try {
-  const modules = await import('sequelize')
-  Sequelize = modules.Sequelize
-  DataTypes = modules.DataTypes
-  Op = modules.Op
+const dbDirectory = dirname(fileURLToPath(import.meta.url))
+const sequelize = new Sequelize({
+  dialect: 'sqlite',
+  storage: resolve(dbDirectory, 'data.db'),
+  logging: false
+})
 
-  const __filename = fileURLToPath(import.meta.url)
-  const __dirname = dirname(__filename)
-
-  sequelize = new Sequelize({
-    dialect: 'sqlite',
-    storage: resolve(__dirname, 'data.db'),
-    logging: false
-  })
-
-  await sequelize.authenticate()
-} catch (error) {
-  logger.warn('[ws-plugin] Yunzai-Bot暂不支持sqlite3数据库,建议切换至Miao-Yunzai获得最佳体验')
-  existSQL = false
-  sequelize = new Proxy({}, {
-    get: () => {
-      return () => {
-        return new Promise((resolve, reject) => {
-          resolve()
-        })
-      }
-    }
-  })
-  DataTypes = {}
-}
+await sequelize.authenticate()
 
 // ReferenceError: Cannot access 'Config' before initialization 呜呜
 function getConfig (key) {
@@ -73,6 +51,5 @@ export {
   sequelize,
   DataTypes,
   Op,
-  existSQL,
   executeSync
 }

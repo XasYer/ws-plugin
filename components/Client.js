@@ -1,5 +1,5 @@
 import WebSocket, { WebSocketServer } from 'ws'
-import { getApiData, makeGSUidSendMsg, getLatestMsg, lifecycle, heartbeat, setMsg, getUser_id, isAllUin, isExcludedUin, resolveAllBotId } from '../model/index.js'
+import { getApiData, lifecycle, heartbeat, getUser_id, isAllUin, isExcludedUin, resolveAllBotId } from '../model/index.js'
 import { Version, Config } from './index.js'
 import express from 'express'
 import http from 'http'
@@ -239,122 +239,6 @@ export default class Client {
     this.server.listen(this.port, this.host, () => {
       this.status = 1
       logger.mark(`[ws-plugin] CQ WebSocket 服务器已启动: ${this.host}:${this.port}`)
-    })
-  }
-
-  createGSUidWs () {
-    let wsAddress = this.address
-    if (this.accessToken) {
-      try {
-        const urlObj = new URL(wsAddress)
-        if (!urlObj.searchParams.has('token')) {
-          urlObj.searchParams.set('token', this.accessToken)
-        }
-        wsAddress = urlObj.toString()
-      } catch (error) {
-        const hasQuery = wsAddress.includes('?')
-        const hasToken = /([?&])token=/.test(wsAddress)
-        if (!hasToken) {
-          wsAddress += `${hasQuery ? '&' : '?'}token=${encodeURIComponent(this.accessToken)}`
-        }
-      }
-    }
-    try {
-      this.ws = new WebSocket(wsAddress)
-    } catch (error) {
-      logger.error(`[ws-plugin] 出错了,可能是ws地址填错了~\nws名字: ${this.name}\n地址: ${this.address}\n类型: 3`)
-      return
-    }
-    this.ws.on('open', async () => {
-      logger.mark(`[ws-plugin] ${this.name} 已连接`)
-      if (this.status == 3 && this.reconnectCount > 1 && Config.reconnectToMaster) {
-        await this.sendMasterMsg(`${this.name} 重连成功~`)
-      } else if (this.status == 0 && Config.firstconnectToMaster) {
-        await this.sendMasterMsg(`${this.name} 连接成功~`)
-      }
-      this.status = 1
-      this.reconnectCount = 1
-    })
-
-    this.ws.on('message', async event => {
-      const data = JSON.parse(event.toString())
-      const { sendMsg, quote } = await makeGSUidSendMsg(data)
-      if (sendMsg.length > 0) {
-        let sendRet, group_id, user_id
-        // const bot = Version.isTrss ? Bot[data.bot_self_id] : Bot
-        const bot = Bot[data.bot_self_id] || Bot
-        switch (data.target_type) {
-          case 'group':
-          case 'channel':
-            group_id = data.target_id
-            if (['qqgroup', 'qqguild'].includes(data.bot_id)) {
-              const msg = getLatestMsg(group_id)
-              if (msg) {
-                msg.reply(sendMsg)
-              }
-            } else {
-              sendRet = await bot.pickGroup(group_id).sendMsg(sendMsg)
-            }
-            break
-          case 'direct':
-            user_id = data.target_id
-            if (['qqgroup', 'qqguild'].includes(data.bot_id)) {
-              const msg = getLatestMsg(user_id)
-              if (msg) {
-                msg.reply(sendMsg)
-              }
-            } else {
-              sendRet = await bot.pickFriend(user_id).sendMsg(sendMsg)
-            }
-            break
-          default:
-            break
-        }
-        if (sendRet?.message_id) {
-          setMsg({
-            message_id: sendRet.message_id,
-            time: sendRet.time,
-            seq: sendRet.seq,
-            rand: sendRet.rand,
-            user_id,
-            group_id,
-            onebot_id: Math.floor(Math.random() * Math.pow(2, 32)) | 0
-          })
-        }
-        logger.info(`[ws-plugin] 连接名字:${this.name} 处理完成`)
-      }
-    })
-
-    this.ws.on('close', async code => {
-      logger.warn(`[ws-plugin] ${this.name} 连接已关闭`)
-      if (Config.disconnectToMaster && this.reconnectCount == 1 && this.status == 1) {
-        await this.sendMasterMsg(`${this.name} 已断开连接...`)
-      } else if (Config.firstconnectToMaster && this.reconnectCount == 1 && this.status == 0) {
-        await this.sendMasterMsg(`${this.name} 连接失败...`)
-      }
-      this.status = 3
-      if (!this.stopReconnect && ((this.reconnectCount < this.maxReconnectAttempts) || this.maxReconnectAttempts <= 0)) {
-        if (code === 1005) {
-          logger.warn(`[ws-plugin] ${this.name} 连接异常,停止重连`)
-          this.status = 0
-        } else {
-          logger.warn(`[ws-plugin] ${this.name} 开始尝试重新连接第 ${this.reconnectCount} 次`)
-          this.reconnectCount++
-          clearTimeout(this.reconnectTimer)
-          this.reconnectTimer = setTimeout(() => {
-            if (this.stopReconnect) return
-            this.createGSUidWs()
-          }, this.reconnectInterval * 1000)
-        }
-      } else {
-        this.stopReconnect = false
-        this.status = 0
-        logger.warn(`[ws-plugin] ${this.name} 达到最大重连次数或关闭连接,停止重连`)
-      }
-    })
-
-    this.ws.on('error', (event) => {
-      logger.error(`[ws-plugin] ${this.name} 连接失败\n${event}`)
     })
   }
 

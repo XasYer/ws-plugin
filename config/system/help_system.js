@@ -1,7 +1,7 @@
 export const helpCfg = {
   "themeSet": false,
   "title": "ws帮助",
-  "subTitle": "Yunzai-Bot & ws-plugin",
+  "subTitle": "Yunzai & ws-plugin",
   "colWidth": 265,
   "theme": "all",
   "themeExclude": [

@@ -1,5 +1,5 @@
 import { sendSocketList, Config, Version } from '../../components/index.js'
-import { makeOneBotReportMsg, makeGSUidReportMsg, setLatestMsg, setMsg, getGroup_id, getUser_id, isAllUin, matchUin } from '../../model/index.js'
+import { makeOneBotReportMsg, setLatestMsg, setMsg, getGroup_id, getUser_id, matchUin } from '../../model/index.js'
 import _ from 'lodash'
 import cfg from '../../../../lib/config/config.js'
 
@@ -63,7 +63,6 @@ Bot.on('message', async e => {
     user_id: e.user_id,
     self_id: e.self_id,
     isMaster,
-    sender: e.sender,
     param: {
       time,
       self_id,
@@ -86,9 +85,7 @@ Bot.on('message', async e => {
     setLatestMsg(e.group_id || e.user_id, { time, message_id: e.message_id, reply: e.reply })
   }
   let userInfo
-  // 增加isGroup e.isPrivate
   if (e.message_type == 'group') {
-    msg.isGroup = true
     const group_id = await getGroup_id({ group_id: e.group_id })
     msg.group_id = e.group_id
     msg.param.group_id = group_id
@@ -102,7 +99,6 @@ Bot.on('message', async e => {
   const avatar = await userInfo?.getAvatarUrl?.()
   if (avatar) {
     msg.param.avatar = avatar
-    msg.avatar = avatar
   }
   // 判断云崽前缀
   msg = onlyReplyAt(msg, 'yz')
@@ -122,31 +118,6 @@ Bot.on('message', async e => {
           tmpMsg.messagePostFormat = i.other?.messagePostFormat || Config.messagePostFormat
           reportMsg = await makeOneBotReportMsg(tmpMsg)
           break
-        case 3: {
-          const adapterId = e.bot?.adapter?.id
-          const botIdMap = {
-            QQBot: 'qqgroup',
-            QQGuild: 'qqguild',
-            KOOK: 'kook',
-            Telegram: 'telegram',
-            Discord: 'discord'
-          }
-          const mappedBotId = botIdMap[adapterId]
-          let botid = i.adapter?.gsBotId
-
-          if (isAllUin(i.uin)) {
-            if (!matchUin(i.uin, e.self_id, i.other?.excludeUin)) continue
-            botid = mappedBotId || 'onebot'
-          } else if (i.uin != e.self_id) {
-            continue
-          } else if (!botid) {
-            botid = mappedBotId || 'onebot'
-          }
-
-          addGSUidBotPrefix(tmpMsg, e)
-          reportMsg = await makeGSUidReportMsg(tmpMsg, botid)
-          break
-        }
         default:
           break
       }
@@ -154,49 +125,6 @@ Bot.on('message', async e => {
     }
   }
 })
-
-function addGSUidBotPrefix (e, rawEvent) {
-  const prefixCfg = Config.gsuidBotPrefix
-  if (!prefixCfg || typeof prefixCfg !== 'object') return
-
-  const selfId = String(rawEvent?.self_id || e?.self_id || '')
-  if (!selfId) return
-
-  const prefixItem = prefixCfg[selfId]
-  if (!prefixItem || typeof prefixItem !== 'object') return
-
-  const prefix = String(prefixItem.prefix || '')
-  const skipIfHasPrefix = typeof prefixItem.skipIfHasPrefix === 'boolean' ? prefixItem.skipIfHasPrefix : true
-
-  if (!prefix) return
-  if (!Array.isArray(e.message)) return
-
-  const textIndex = e.message.findIndex(item => item?.type === 'text')
-  if (textIndex >= 0) {
-    const rawText = String(e.message[textIndex].text || '')
-    if (isSkipByCustomCommand(rawText, prefixItem)) return
-    if (skipIfHasPrefix && hasCustomCommandPrefix(rawText)) return
-    const trimmedText = rawText.replace(/^\s*\/*\s*/, '')
-    e.message[textIndex].text = `${prefix}${trimmedText}`
-  } else {
-    e.message.unshift({ type: 'text', text: prefix })
-  }
-}
-
-function isSkipByCustomCommand (text = '', prefixItem = {}) {
-  const list = Array.isArray(prefixItem?.noPrefixCommands) ? prefixItem.noPrefixCommands : []
-  if (!Array.isArray(list) || list.length === 0) return false
-  const command = String(text).replace(/^\s*\/*\s*/, '')
-  return list.some(item => {
-    const custom = String(item || '').trim()
-    return custom && command.startsWith(custom)
-  })
-}
-
-function hasCustomCommandPrefix (text = '') {
-  const command = String(text).replace(/^\s*\/*\s*/, '')
-  return /^[A-Za-z0-9]/.test(command)
-}
 
 function reply (e) {
   if (!Version.isTrss) {

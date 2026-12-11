@@ -6,31 +6,8 @@ heartbeatInterval: 5
 # 可选: 1:string, 2:array
 messagePostFormat: 2
 
-# 设置ws-plugin需要用到的端口
-wsPort: 54545
-
 # 是否忽略云崽配置文件的仅艾特
 ignoreOnlyReplyAt: false
-
-# gsuid_core上报前缀（按bot账号单独配置）
-# 键为bot账号(self_id)，值为要拼接在消息最前面的前缀
-#   - prefix: 前缀内容
-#   - skipIfHasPrefix: 有前缀不插入（默认 true）
-#     当命令去掉开头空白和/后，首字符是大小写字母或数字时，视为“已有前缀”
-#   - noPrefixCommands: 不加前缀命令（早柚有些命令没前缀，兼容一下）
-#     判断方式：去掉开头空白和/后，命令以配置项任一内容开头即命中
-# 示例：
-# gsuidBotPrefix:
-#   "123456":
-#     prefix: "cat"
-#     skipIfHasPrefix: true
-#     noPrefixCommands:
-#       - "扫码登陆"
-#   "234567":
-#     prefix: "dog"
-#     skipIfHasPrefix: false
-#     noPrefixCommands: []
-gsuidBotPrefix: {}
 
 # 是否单独添加仅艾特或前缀
 # 可以为每个连接单独添加

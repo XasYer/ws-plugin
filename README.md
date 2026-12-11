@@ -5,7 +5,7 @@
 不使用，那开发的用处何在?不提交bug，那 issue的意义在哪里?解决问题是开发者应有的义务，有问题，那就要去解决完善，你的话我甚至觉得你没参与过开发，你如何论证我发视频是错误的?请问你有什么办法解决目前的协议问题?B站不引人注目，那请问QQ群是谁的地盘?我做视频为了引导开发者解决问题，请问你做了什么?如果你真想为bot做贡献，应该去提交is和pr，而不是在这里当鸵鸟以为不用就没人管了，我希望你作为一个开发者面对问题应该去解决它而不是把头埋进沙子假装看不见它,你不让我们用bot的居心何在?
 
 ## 介绍
-Yunzai-Bot 的扩展插件 ws-plugin 提供ontbot协议适配,通过WebSocket连接onebot实现的bot
+ws-plugin 为 Miao-Yunzai 和 TRSS-Yunzai 提供 OneBot v11 协议适配。
 
 ### 什么是onebot
 
@@ -13,12 +13,12 @@ OneBot 是一个聊天机器人应用接口标准，旨在统一不同聊天平�
 
 ### 可以用ws-plugin实现什么功能
 
-* 可以在Yunzai-Bot的基础上连接多个使用onebot协议的机器人,比如[NoneBot2](https://github.com/nonebot/nonebot2), [zhenxun_bot](https://github.com/HibiKier/zhenxun_bot), [ZeroBot-Plugin](https://github.com/FloatTech/ZeroBot-Plugin)等
+* 可以同时连接多个使用 OneBot 协议的机器人，包括 NoneBot2、zhenxun_bot 和 ZeroBot-Plugin。 [NoneBot2](https://github.com/nonebot/nonebot2) · [zhenxun_bot](https://github.com/HibiKier/zhenxun_bot) · [ZeroBot-Plugin](https://github.com/FloatTech/ZeroBot-Plugin)
 
 
-### 支持的Yunzai-bot版本
+### 支持的云崽版本
 
-#### [Miao-Yunzai](https://gitee.com/yoimiya-kokomi/Miao-Yunzai) && [Yunzai-Bot](https://gitee.com/yoimiya-kokomi/Yunzai-Bot) (即将停止对原版云崽的支持)
+#### [Miao-Yunzai](https://gitee.com/yoimiya-kokomi/Miao-Yunzai)
 
 作为客户端:
   - onebot v11
@@ -26,25 +26,23 @@ OneBot 是一个聊天机器人应用接口标准，旨在统一不同聊天平�
     -  正向 WebSocket
     -  正向http
     -  反向http
-  -  [gsuid_core](https://github.com/Genshin-bots/gsuid_core)
 
 #### [TRSS-Yunzai](https://gitee.com/TimeRainStarSky/Yunzai)
 
 作为客户端:
-  - onebot v11 (已适配所有协议,如果对应协议的user_id和group_id为string则会转换成number,从1开始自增)
+  - OneBot v11（字符串类型的 `user_id` 和 `group_id` 会映射为从 1 开始自增的数字 ID）
     -  反向 WebSocket
     -  正向 WebSocket
     -  正向http
     -  反向http
-  -  [gsuid_core](https://github.com/Genshin-bots/gsuid_core)
 
 ## 安装与更新
 
 ### 使用Git安装（推荐）
 
-请将 ws-plugin 放置在 Yunzai-Bot 的 plugins 目录下，重启 Yunzai-Bot 后即可使用。
+请将 ws-plugin 放在云崽的 `plugins` 目录下，安装依赖后重启云崽。插件使用宿主提供的 `sequelize` 和 `sqlite3`。
 
-请使用 git 进行安装，以方便后续升级。在 Yunzai-Bot 根目录夹打开终端，运行下述指令之一
+在云崽根目录打开终端，选择以下一组命令安装。
 
 ```
 #gitee
@@ -231,19 +229,16 @@ pnpm install --filter=ws-plugin
 ## 鸣谢
 
 * [miao-plugin](https://gitee.com/yoimiya-kokomi/miao-plugin) : 使用的ui代码及实现均来自miao-plugin
-* [@idanran](https://github.com/idanran) : QQNT 部分代码来源
 * [xiaofei-plugin](https://gitee.com/xfdown/xiaofei-plugin) : 音乐自定义分享授权使用
 * [yenai-plugin](https://www.yenai.ren/) : components部分代码来源
 * [onebot](https://github.com/botuniverse/onebot) : 统一的聊天机器人应用接口标准
 * [Miao-Yunzai](https://github.com/yoimiya-kokomi/Miao-Yunzai) : 喵版Yunzai [Gitee](https://gitee.com/yoimiya-kokomi/Miao-Yunzai)
   / [Github](https://github.com/yoimiya-kokomi/Miao-Yunzai)
-* [Yunzai-V3](https://github.com/yoimiya-kokomi/Yunzai-Bot) ：Yunzai V3 - 喵喵维护版（使用 icqq）
-* [Yunzai-V3](https://gitee.com/Le-niao/Yunzai-Bot) ：Yunzai V3 - 乐神原版（使用 oicq）
 
 
 ## 免责声明
 
-1. 功能仅限内部交流与小范围使用，请勿将Yunzai-Bot及ws-plugin用于以盈利为目的的场景
+1. 功能仅限内部交流与小范围使用，请勿将云崽及 ws-plugin 用于营利场景
 2. 图片与其他素材均来自于网络，仅供交流学习使用，如有侵权请联系，会立即删除
 
 ## 其他

@@ -1,5 +1,5 @@
 import plugin from '../../../lib/plugins/plugin.js'
-import { Config, Render, Version, allSocketList, sendSocketList, createWebSocket } from '../components/index.js'
+import { Config, Render, allSocketList, sendSocketList, createWebSocket, isSupportedConnectionType } from '../components/index.js'
 import { toImg, TMP_DIR, isAllUin } from '../model/index.js'
 import lodash from 'lodash'
 import fs from 'fs'
@@ -227,7 +227,7 @@ export class setting extends plugin {
           '连接名字,连接类型\n',
           '---------------------------------\n',
           '连接名字: 用来区分每个连接\n',
-          '连接类型: 1:反向ws连接 2:正向ws连接 3:gscore连接 4:red连接 5:正向http 6:反向http'
+          '连接类型: 1:反向ws连接 2:正向ws连接 5:正向http 6:反向http'
         ])
         // await this.reply([
         //     '请一次性发送以下参数:\n',
@@ -293,7 +293,8 @@ export class setting extends plugin {
     } else {
       addWsMsg = [...msg]
     }
-    if (addWsMsg.length < 2) {
+    const type = Number(addWsMsg[1])
+    if (!isSupportedConnectionType(type)) {
       await this.reply('格式有误,请检查后重新发送#ws添加连接')
       this.finish('checkAddWs')
       return false
@@ -333,8 +334,8 @@ export class setting extends plugin {
           return
         }
       }
-      switch (addWsMsg[1]) {
-        case '1':
+      switch (type) {
+        case 1:
           await this.reply([
             '请继续发送以下参数,用逗号分割\n',
             '---------------------------------\n',
@@ -346,7 +347,7 @@ export class setting extends plugin {
             'access-token: 访问秘钥'
           ])
           break
-        case '2':
+        case 2:
           await this.reply([
             '请继续发送以下参数,用逗号分割\n',
             '---------------------------------\n',
@@ -356,31 +357,7 @@ export class setting extends plugin {
             'access-token: 访问秘钥'
           ])
           break
-        case '3':
-          await this.reply([
-            '请继续发送以下参数,用逗号分割\n',
-            '---------------------------------\n',
-            '连接地址,重连间隔(默认5),最大重连次数(默认0),access-token(默认空)\n',
-            '---------------------------------\n',
-            '连接地址: 需要连接的ws地址,比如ws://127.0.0.1:8765/ws/yunzai\n',
-            '重连间隔: 断开连接时每隔多少秒进行重新连接\n',
-            '最大重连次数: 达到这个数之后不进行重连,为0时会不断重连\n',
-            'access-token: 访问秘钥'
-          ])
-          break
-        case '4':
-          await this.reply([
-            '请继续发送以下参数,用逗号分割\n',
-            '---------------------------------\n',
-            '连接地址,Token(为空尝试自动获取),重连间隔(默认5),最大重连次数(默认0)\n',
-            '---------------------------------\n',
-            '连接地址: Host:Port,比如127.0.0.1:16530\n',
-            'Token: Chronocat 连接 Token\n',
-            '重连间隔: 断开连接时每隔多少秒进行重新连接\n',
-            '最大重连次数: 达到这个数之后不进行重连,为0时会不断重连'
-          ])
-          break
-        case '5':
+        case 5:
           await this.reply([
             '请继续发送以下参数,用逗号分割\n',
             '---------------------------------\n',
@@ -390,7 +367,7 @@ export class setting extends plugin {
             'access-token: 访问秘钥'
           ])
           break
-        case '6':
+        case 6:
           await this.reply([
             '请继续发送以下参数,用逗号分割\n',
             '---------------------------------\n',
@@ -400,11 +377,6 @@ export class setting extends plugin {
             // 'secret: 秘钥',
           ])
           break
-        default:
-          await this.reply('格式有误,请检查后重新发送#ws添加连接')
-          this.finish('checkAddWs')
-          await redis.del('ws-plugin:addWs:' + this.e.user_id)
-          return false
       }
       this.setContext('checkAddWs')
       await redis.setEx('ws-plugin:addWs:' + this.e.user_id, 120, JSON.stringify(addWsMsg))
@@ -412,22 +384,16 @@ export class setting extends plugin {
       const config = {
         name: addWsMsg[0],
         address: addWsMsg[2],
-        type: Number(addWsMsg[1])
+        type
       }
-      switch (addWsMsg[1]) {
-        case '1':
-        case '3':
+      switch (type) {
+        case 1:
           config.reconnectInterval = Number(addWsMsg[3]) || 5
           config.maxReconnectAttempts = Number(addWsMsg[4]) || 0
           config.accessToken = addWsMsg[5]
           break
-        case '4':
-          config.accessToken = addWsMsg[3]
-          config.reconnectInterval = Number(addWsMsg[4]) || 5
-          config.maxReconnectAttempts = Number(addWsMsg[5]) || 0
-          break
-        case '2':
-        case '5':
+        case 2:
+        case 5:
           config.accessToken = addWsMsg[3]
           break
         default:
@@ -489,8 +455,7 @@ export class setting extends plugin {
     // 渲染图像
     return await Render.render('admin/index', {
       schema,
-      cfg,
-      isMiao: Version.isMiao
+      cfg
     }, { e, scale: 1.4 })
   }
 

@@ -17,7 +17,7 @@ export function supportGuoba() {
       link: 'https://gitee.com/xiaoye12123/ws-plugin',
       isV3: true,
       isV2: false,
-      description: 'Yunzai-Bot 的扩展插件 ws-plugin 提供ontbot协议适配,通过ws连接onebot实现的bot',
+      description: '为 Miao-Yunzai 和 TRSS-Yunzai 提供 OneBot v11 协议适配',
       // 显示图标，此为个性化配置
       // 图标可在 https://icon-sets.iconify.design 这里进行搜索
       icon: 'bx:atom',
@@ -63,8 +63,6 @@ export function supportGuoba() {
                     options: [
                         { label: '反向ws', value: 1 },
                         { label: '正向ws', value: 2 },
-                        { label: 'gscore', value: 3 },
-                        { label: 'red', value: 4 },
                         { label: '正向http', value: 5 },
                         { label: '反向http', value: 6 },
                          ],
@@ -159,32 +157,6 @@ export function supportGuoba() {
           component: 'Switch',
         },
         {
-          field: 'msg.msgStoreTime',
-          label: '消息存储时间',
-          bottomHelpMessage: '消息存储时间,用于撤回和回复消息',
-          component: 'InputNumber',
-          required: true,
-          componentProps: {
-            min: 0,
-            placeholder: '请输入时间',
-            addonAfter: '秒'
-          },
-        },
-        {
-          field: 'msg.redSendForwardMsgType',
-          label: 'red伪造转发',
-          bottomHelpMessage: '可选: 1:伪造转发 2:陆续发送 3:合并发送 4:图片方式',
-          component: 'RadioGroup',
-          componentProps: {
-            options: [
-              { label: '伪造转发', value: 1 },
-              { label: '分开发送', value: 2 },
-              { label: '合并发送', value: 3 },
-              { label: '图片方式', value: 4 },
-            ],
-          },
-        },
-        {
           field: 'msg.renderScale',
           label: '图片渲染精度',
           bottomHelpMessage: '设置高精度会提高图片的精细度，但因图片较大可能会影响渲染与发送速度',
@@ -272,55 +244,6 @@ export function supportGuoba() {
         },
         {
           component: 'Divider',
-          label: '早柚转发高级设置'
-        },
-        {
-          field: 'ws.gsuidBotPrefixList',
-          label: '早柚转发前缀',
-          bottomHelpMessage: '仅 gscore(type=3) 生效；按bot账号在转发时自动添加前缀（设置后自动移除/前缀）。',
-          component: 'GSubForm',
-          componentProps: {
-            multiple: true,
-            schemas: [
-              {
-                field: 'self_id',
-                label: 'BOT账号',
-                component: 'Input',
-                required: true
-              },
-              {
-                field: 'prefix',
-                label: '前缀',
-                component: 'Input',
-                required: true
-              },
-              {
-                field: 'skipIfHasPrefix',
-                label: '有前缀不插入',
-                bottomHelpMessage: '开启后，若命令开头是大小写字母或数字，则不再插入自定义前缀',
-                component: 'Switch',
-                componentProps: {
-                  defaultValue: true
-                }
-              },
-              {
-                field: 'noPrefixCommands',
-                label: '不加前缀命令',
-                bottomHelpMessage: '仅当前BOT生效；命中这些命令时不自动添加自定义前缀',
-                component: 'Select',
-                componentProps: {
-                  allowClear: true,
-                  mode: 'tags',
-                  options: [
-                    { value: '扫码登陆' }
-                  ]
-                }
-              }
-            ]
-          }
-        },
-        {
-          component: 'Divider',
           label: '连接设置'
         },
         {
@@ -349,19 +272,8 @@ export function supportGuoba() {
       ],
       // 获取配置数据方法（用于前端填充显示数据）
       getConfigData() {
-        const ws = Config.getDefOrConfig('ws-config')
-        const prefixMap = ws.gsuidBotPrefix || {}
-        ws.gsuidBotPrefixList = Object.keys(prefixMap).map(self_id => {
-          const item = prefixMap[self_id]
-          return {
-            self_id,
-            prefix: String(item?.prefix || ''),
-            skipIfHasPrefix: typeof item?.skipIfHasPrefix === 'boolean' ? item.skipIfHasPrefix : true,
-            noPrefixCommands: Array.isArray(item?.noPrefixCommands) ? item.noPrefixCommands : []
-          }
-        })
         return {
-          ws,
+          ws: Config.getDefOrConfig('ws-config'),
           msg: Config.getDefOrConfig('msg-config'),
           notice: Config.getDefOrConfig('notice-config'),
           request: Config.getDefOrConfig('request-config')
@@ -372,28 +284,6 @@ export function supportGuoba() {
         let config = Config.getCfg()
         for (const key in data) {
           let split = key.split('.')
-          if (key === 'ws.gsuidBotPrefixList') {
-            const list = Array.isArray(data[key]) ? data[key] : []
-            const map = {}
-            for (const item of list) {
-              const self_id = String(item?.self_id || '').trim()
-              const prefix = String(item?.prefix || '')
-              const skipIfHasPrefix = typeof item?.skipIfHasPrefix === 'boolean' ? item.skipIfHasPrefix : true
-              const noPrefixCommands = Array.isArray(item?.noPrefixCommands)
-                ? item.noPrefixCommands.map(cmd => String(cmd || '').trim()).filter(Boolean)
-                : []
-              if (!self_id || !prefix) continue
-              map[self_id] = {
-                prefix,
-                skipIfHasPrefix,
-                noPrefixCommands
-              }
-            }
-            if (!lodash.isEqual(config.gsuidBotPrefix || {}, map)) {
-              Config.modify('ws-config', 'gsuidBotPrefix', map)
-            }
-            continue
-          }
           if (lodash.isEqual(config[split[1]], data[key])) continue
           Config.modify(split[0] + '-config', split[1], data[key])
         }

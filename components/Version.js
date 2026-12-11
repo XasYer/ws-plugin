@@ -73,14 +73,10 @@ const readLogFile = function (root, versionCount = 4) {
 const { changelogs, currentVersion } = readLogFile(`${process.cwd()}/plugins/ws-plugin/`)
 
 const yunzaiVersion = packageJson.version
-const isMiao = !!packageJson.dependencies.sequelize
-const isTrss = !!Array.isArray(Bot.uin)
-const protocol = ['chronocat', 'ICQQ']
+const isTrss = Array.isArray(Bot.uin)
 
 let Version = {
-  isMiao,
   isTrss,
-  protocol,
   get version () {
     return currentVersion
   },

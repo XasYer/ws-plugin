@@ -1,7 +1,6 @@
 import Client from './Client.js'
 import { Config, Version } from './index.js'
 import { getUser_id, isAllUin, isExcludedUin, matchUin } from '../model/index.js'
-import { redAdapter } from '../model/red/index.js'
 import _ from 'lodash'
 
 let sendSocketList = []
@@ -9,6 +8,10 @@ let allSocketList = []
 const allExpandServers = new Map()
 const expandingKeys = new Set()
 let connectListenerBound = false
+
+function isSupportedConnectionType (type) {
+  return [1, 2, 5, 6].includes(Number(type))
+}
 
 function isExpandableAllServer (data) {
   return isAllUin(data?.uin) && (Number(data?.type) === 1 || Number(data?.type) === 6)
@@ -70,8 +73,7 @@ const adapterName = {
   qg_: {
     name: 'QQGuild',
     user_like: 'qg_%',
-    group_like: 'qg_%',
-    gsBotId: 'qqguild'
+    group_like: 'qg_%'
   },
   wx_: {
     name: 'WeChat',
@@ -86,26 +88,22 @@ const adapterName = {
   mv_: {
     name: 'mysVilla',
     user_like: 'mv_%',
-    group_like: 'mv_%',
-    gsBotId: 'villa'
+    group_like: 'mv_%'
   },
   ko_: {
     name: 'KOOK',
     user_like: 'ko_%',
-    group_like: 'ko_%',
-    gsBotId: 'kook'
+    group_like: 'ko_%'
   },
   tg_: {
     name: 'Telegram',
     user_like: 'tg_%',
-    group_like: 'tg_%',
-    gsBotId: 'telegram'
+    group_like: 'tg_%'
   },
   dc_: {
     name: 'Discord',
     user_like: 'dc_%',
-    group_like: 'dc_%',
-    gsBotId: 'discord'
+    group_like: 'dc_%'
   },
   std: {
     name: 'stdin',
@@ -115,6 +113,10 @@ const adapterName = {
 }
 
 async function createWebSocket (data) {
+  if (!isSupportedConnectionType(data.type)) {
+    logger.warn(`[ws-plugin] ${data.name} 不支持的连接类型：${data.type}`)
+    return
+  }
   if (typeof data.close != 'undefined' && typeof data.closed == 'undefined') {
     data.closed = data.close
     delete data.close
@@ -175,8 +177,7 @@ async function createWebSocket (data) {
     group_like: [
       self_id + '%',
       'qg_%'
-    ],
-    gsBotId: 'qqgroup'
+    ]
   })
   const isQQBotLikeId = (self_id) => {
     if (!self_id) return false
@@ -220,16 +221,6 @@ async function createWebSocket (data) {
       client.createServer()
       sendSocketList.push(client)
       break
-    case 3:
-      if (!await checkVersion(data)) return
-      client.createGSUidWs()
-      sendSocketList.push(client)
-      break
-    case 4:
-      // if (Version.isTrss) return
-      // client.createQQNT()
-      redAdapter.connect(client)
-      break
     case 5:
       if (!await checkVersion(data)) return
       client.createHttp()
@@ -254,21 +245,6 @@ async function checkVersion (data) {
       logger.warn(`[ws-plugin] ${data.name} 缺少配置项uin 请删除连接后重新#ws添加连接`)
       return false
     }
-    // else {
-    //     let log = false
-    //     for (let i = 0; i < 20; i++) {
-    //         if (Version.protocol.some(i => i == Bot[data.uin]?.version?.name)) {
-    //             return true
-    //         }
-    //         if (!log) {
-    //             logger.warn(`[ws-plugin] ${data.name} 暂未适配当前协议端或未连接对应协议端,20秒后重新判断,uin:${data.uin}`)
-    //             log = true
-    //         }
-    //         await sleep(1000)
-    //     }
-    //     logger.warn(`[ws-plugin] ${data.name} 暂未适配当前协议端或未连接对应协议端,uin:${data.uin}`)
-    //     return false
-    // }
   } else if (Bot.uin == '88888') {
     if (!data.uin) {
       logger.warn(`[ws-plugin] ${data.name} 缺少配置项uin 请删除连接后重新#ws添加连接`)
@@ -283,13 +259,7 @@ async function modifyWebSocket (target) {
   switch (target.type) {
     case 'add':
     case 'open':
-      if (target.data.type == 4) {
-        const client = new Client(target.data)
-        setAllSocketList(client)
-        redAdapter.connect(client)
-      } else {
-        await createWebSocket(target.data)
-      }
+      await createWebSocket(target.data)
       break
     case 'del':
     case 'close': {
@@ -332,7 +302,7 @@ export {
   clearWebSocket,
   modifyWebSocket,
   allSocketList,
-  setAllSocketList,
   sendSocketList,
-  createWebSocket
+  createWebSocket,
+  isSupportedConnectionType
 }
