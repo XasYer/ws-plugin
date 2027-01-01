@@ -2,13 +2,14 @@ import { sendSocketList, Config, Version } from '../../components/index.js'
 import { makeOneBotReportMsg, makeGSUidReportMsg, setLatestMsg, setMsg, getGroup_id, getUser_id, isAllUin, matchUin } from '../../model/index.js'
 import _ from 'lodash'
 import cfg from '../../../../lib/config/config.js'
+import { shouldBlockTempMessage } from './temp-msg.js'
 
 Bot.on('message', async e => {
   if (!e.user_id) return false
   // 被禁言或者全体禁言
   if (Config.muteStop && (e.group?.mute_left > 0 || e.group?.all_muted)) return false
   // 临时会话
-  if (Config.tempMsgReport && e.post_type === 'post_type' && e.message_type === 'private' && e.sub_type === 'group') return false
+  if (shouldBlockTempMessage(Config.tempMsgReport, e)) return false
   // 如果没有已连接的Websocket
   if (sendSocketList.length == 0) return false
   if (e.group_id) {
