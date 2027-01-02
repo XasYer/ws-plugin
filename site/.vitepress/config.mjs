@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitepress'
+import { buildConsole, serveConsole } from './console.mjs'
 
 const base = '/ws-plugin/'
 const repository = 'https://github.com/XasYer/ws-plugin'
@@ -31,6 +32,8 @@ export default defineConfig({
   description: '云崽 OneBot v11 适配插件文档，涵盖 Miao-Yunzai、TRSS-Yunzai、HTTP、WebSocket、多账号路由和 SQLite 数据迁移。',
   base,
   outDir: '../docs',
+  vite: { plugins: [serveConsole(base)] },
+  buildEnd: buildConsole,
   cleanUrls: false,
   sitemap: { hostname: 'https://xasyer.github.io' + base },
   transformHtml (html, file) {
@@ -61,7 +64,8 @@ export default defineConfig({
       { text: '配置', link: '/config/', activeMatch: '^/config/' },
       { text: 'OneBot v11', link: '/onebot/', activeMatch: '^/onebot/' },
       { text: '存储', link: '/storage', activeMatch: '^/storage' },
-      { text: '开发', link: '/development', activeMatch: '^/development' }
+      { text: '开发', link: '/development', activeMatch: '^/development' },
+      { text: 'API 调试台', link: '/console/', target: '_blank', rel: 'noopener noreferrer' }
     ],
     socialLinks: [{ icon: 'github', link: repository, ariaLabel: '查看 GitHub 仓库' }],
     sidebar: [
@@ -69,6 +73,7 @@ export default defineConfig({
         { text: '快速开始', link: '/guide/start' },
         { text: '连接配置生成器', link: '/guide/connections' },
         { text: 'HTTP 与 WS 联调', link: '/guide/verify' },
+        { text: '使用 API 调试台', link: '/guide/console' },
         { text: '命令速查', link: '/guide/commands' },
         { text: '常见问题', link: '/guide/faq' }
       ] },

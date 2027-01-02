@@ -1,0 +1,15 @@
+{
+  "name": "ws-plugin-console",
+  "version": "1.0.0",
+  "private": true,
+  "description": "独立的 ws-plugin OneBot v11 调试服务与 WebUI",
+  "type": "module",
+  "engines": { "node": ">=20.19" },
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.23.4",
+    "yaml": "^2.9.1"
+  }
+}

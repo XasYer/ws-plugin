@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' ws: wss:; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>ws-plugin · API 调试台</title>
+  <link rel="icon" href="./icons.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <button class="icon-button mobile" id="menu" data-icon="menu" aria-label="打开接口列表"></button>
+    <div class="brand">
+      <img src="./icons.svg" width="34" height="34" alt="">
+      <b>ws-plugin</b>
+      <span>API 调试台</span>
+    </div>
+    <div class="top-actions">
+      <span id="service" role="status" class="connection">未连接</span>
+      <span class="v-line"></span>
+      <button id="connect" class="link" data-icon="plug"><span id="connect-label">连接服务</span></button>
+      <button id="guide" class="plain" data-icon="book" aria-label="接入指南"><span>接入指南</span></button>
+      <button id="theme" class="icon-button" aria-label="切换深色模式" title="切换主题"></button>
+    </div>
+  </header>
+  <div class="workspace">
+    <div id="shade" hidden></div>
+    <aside id="sidebar" aria-label="API 目录">
+      <div class="side-head">
+        <h2>接口列表 <span id="total" class="count"></span></h2>
+        <button class="icon-button" id="custom" data-icon="plus" aria-label="自定义请求" title="自定义请求"></button>
+        <button id="close-menu" class="icon-button mobile" data-icon="close" aria-label="收起接口列表"></button>
+      </div>
+      <label class="search" data-icon="search">
+        <input id="search" type="search" placeholder="搜索名称或 API" aria-label="搜索名称或 API" autocomplete="off" spellcheck="false">
+        <kbd>/</kbd>
+      </label>
+      <nav id="list" aria-label="接口分类"></nav>
+      <div class="sidebar-foot"><span data-icon="plug">OneBot v11</span><span id="wire">WebSocket</span></div>
+    </aside>
+    <main>
+      <div class="heading">
+        <div class="endpoint">
+          <div class="heading-line">
+            <h1 id="title">获取登录信息</h1>
+            <button id="favorite" class="icon-button" data-icon="star" aria-label="收藏接口"></button>
+          </div>
+          <div class="action-row"><code id="action">get_login_info</code><button data-icon="copy" class="icon-button small" id="copy-action" title="复制动作名" aria-label="复制动作名"></button></div>
+        </div>
+        <div class="target">
+          <label for="peer">目标 Bot</label>
+          <div class="target-field" data-icon="bot">
+            <span class="dot" id="peer-status"></span>
+            <select id="peer" aria-label="选择目标 Bot"><option>等待连接</option></select>
+            <i data-icon="chevron"></i>
+          </div>
+        </div>
+      </div>
+
+      <section class="panes">
+        <div class="panel request">
+          <header class="bar">
+            <h2 data-icon="code">请求参数</h2>
+            <div class="segmented" aria-label="编辑方式">
+              <button id="form-tab" aria-pressed="true">表单</button>
+              <button id="json-tab" aria-pressed="false">JSON</button>
+            </div>
+          </header>
+          <div class="request-body scroll" id="request-body">
+            <form id="fields" autocomplete="off"></form>
+            <div id="editor" hidden>
+              <div class="sub-bar"><span>请求体 · 自动生成 echo</span><button data-icon="format" class="plain" id="format">格式化</button></div>
+              <textarea id="raw" spellcheck="false" aria-label="请求 JSON" autocomplete="off" wrap="off"></textarea>
+            </div>
+          </div>
+          <div id="issue" role="alert" hidden></div>
+          <footer class="request-footer">
+            <div class="mode">
+              <select id="mode" aria-label="调用方式">
+                <option value="">同步调用</option>
+                <option value="_async">异步调用</option>
+                <option value="_rate_limited">限速调用</option>
+              </select>
+              <i data-icon="chevron"></i>
+            </div>
+            <button id="reset" class="icon-button" data-icon="reset" aria-label="重置参数" title="重置参数"></button>
+            <button id="send" class="primary" data-icon="send" disabled>发送请求<kbd>Ctrl ↵</kbd></button>
+          </footer>
+        </div>
+
+        <div class="panel response">
+          <header class="bar">
+            <h2 data-icon="braces">响应结果</h2>
+            <div class="tools">
+              <button class="icon-button" id="copy-response" data-icon="copy" title="复制响应" aria-label="复制响应" disabled></button>
+              <button class="icon-button" id="expand-response" data-icon="expand" title="展开响应" aria-label="展开响应" disabled></button>
+            </div>
+          </header>
+          <div class="response-body" id="response-body">
+            <div id="empty" class="empty">
+              <svg class="art" viewBox="0 0 196 106" fill="none" aria-hidden="true">
+                <ellipse cx="98" cy="92" rx="56" ry="7" fill="currentColor" opacity=".06"/>
+                <path d="M34 66h19c10 0 7-16 17-16h55c9 0 6-19 15-19h17" stroke="currentColor" opacity=".45" stroke-width="1.6" stroke-dasharray="4 4"/>
+                <circle cx="29" cy="66" r="4" fill="var(--card)" stroke="currentColor" stroke-width="2" opacity=".55"/>
+                <circle cx="161" cy="31" r="4" fill="currentColor" opacity=".62"/>
+                <path d="M44 25h10m-5-5v10m97 45h9m-4.5-4.5v9" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" opacity=".42"/>
+                <g transform="rotate(-8 92 50)">
+                  <rect x="59" y="15" width="76" height="64" rx="12" fill="var(--soft)" stroke="currentColor" opacity=".3" stroke-width="1.8"/>
+                </g>
+                <rect x="65" y="23" width="75" height="63" rx="11" fill="var(--soft)" stroke="currentColor" stroke-width="2"/>
+                <path d="M65 38h75" stroke="currentColor" opacity=".45" stroke-width="1.5"/>
+                <path d="M74 31h.1m6 0h.1m6 0h.1" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+                <path d="m85 52 9 9-9 9m15 0h15" stroke="currentColor" stroke-width="3.3" stroke-linejoin="round" stroke-linecap="round"/>
+                <circle cx="135" cy="80" r="14" fill="var(--blue)" stroke="var(--card)" stroke-width="3"/>
+                <path d="M129 80h.1m5.9 0h.1m5.9 0h.1" stroke="white" stroke-width="3" stroke-linecap="round"/>
+              </svg>
+              <h3 id="empty-title">等待 Bot 接入</h3>
+              <p id="empty-hint"></p>
+              <button id="connect-guide" class="link"><span id="connect-guide-label">查看接入指南</span><i data-icon="arrow"></i></button>
+            </div>
+            <div id="result" hidden>
+              <div id="summary" role="status"></div>
+              <div class="scroll" id="output"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel activity">
+        <header class="bar">
+          <div class="tabs">
+            <button id="events" data-icon="pulse" aria-pressed="true">实时事件<span id="events-count" class="count">0</span></button>
+            <button id="history" data-icon="history" aria-pressed="false">调用历史<span id="history-count" class="count">0</span></button>
+          </div>
+          <div class="tools">
+            <div id="event-tools">
+              <label class="toggle"><input type="checkbox" id="hide-heartbeat" aria-label="隐藏心跳" checked><span>隐藏心跳</span></label>
+              <button class="icon-button" id="pause" data-icon="pause" aria-label="暂停事件" title="暂停事件"></button>
+            </div>
+            <button class="icon-button" id="clear" data-icon="trash" aria-label="清空当前列表" title="清空当前列表"></button>
+          </div>
+        </header>
+        <div id="records" class="scroll"></div>
+      </section>
+    </main>
+  </div>
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <header class="bar">
+      <h2 id="dialog-title"></h2>
+      <button class="icon-button" id="close" data-icon="close" aria-label="关闭"></button>
+    </header>
+    <div id="detail" class="scroll"></div>
+    <footer id="dialog-actions"></footer>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>
