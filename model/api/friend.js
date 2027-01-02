@@ -1,79 +1,43 @@
-import { isExcludedUin } from '../tool.js'
-import { getUserId } from '../DataBase.js'
+import { ApiError, invalidParams, invoke } from './error.js'
+import { asRecords, contactInfo, contactList, publicFields } from './contacts.js'
+import { sexOf } from '../onebotFields.js'
 
-export function createFriendApi (state) {
-  const { bot, adapter, name, isAll, excludeUin } = state
-  return {
-    get_stranger_info: async (params) => {
-      state.responseData = await bot.getStrangerInfo?.(params.user_id) || await (bot.pickUser(params.user_id))?.getSimpleInfo?.() || await (bot.pickUser(params.user_id))?.getInfo?.()
-      if (!state.responseData) {
-        state.responseData = {
-          user_id: await getUserId({ user_id: params.user_id }),
-          nickname: adapter?.name || 'QQ用户',
-          sex: 'unknown',
-          age: 18
-        }
-      }
-    },
-    // 获取好友列表
-    get_friend_list: async params => {
-      let list = await bot.getFriendArray?.() || await bot.getFriendList?.() || []
-      if (Array.isArray(list)) {
-        state.responseData = list
-      } else if (list instanceof Map) {
-        state.responseData = Array.from(list.values())
-      }
-      if (isAll) {
-        state.responseData = state.responseData.filter(i => i?.user_id !== 'stdin' && !isExcludedUin(i?.bot_id, excludeUin))
-      }
-      for (const i in state.responseData) {
-        state.responseData[i].user_id = await getUserId({ user_id: state.responseData[i].user_id })
-      }
-    },
-    // 获取单向好友列表
-    get_unidirectional_friend_list: async params => {
-      // 感觉不像这个
-      // state.responseData = Array.from(bot.sl.values())
-      state.responseData = []
-    },
+export const friendApi = {
+  async get_stranger_info ({ bot, adapter, values }, { user_id: id, no_cache: refresh }) {
+    const contact = bot.pickUser?.(id) ?? bot.pickFriend?.(id)
+    const result = await bot.getStrangerInfo?.(id, refresh) ?? await contact?.getSimpleInfo?.() ??
+      await contactInfo(contact, refresh) ?? bot.fl?.get(id) ?? contact
+    return {
+      sex: values.strict ? sexOf(result?.sex) : result?.sex ?? 'unknown',
+      ...(!values.strict && publicFields(result)),
+      age: values.int32(result?.age ?? 0),
+      user_id: await values.user(result?.user_id ?? id),
+      nickname: values.string(result?.nickname ?? result?.nick ?? adapter?.name ?? 'QQ用户')
+    }
+  },
 
-    // --------------------------------------------------------
-    // 好友操作
-    // 好友操作 API
-    // --------------------------------------------------------
+  async get_friend_list (ctx) {
+    const rows = await contactList(ctx, 'Friend')
+    return rows.map(item => ({
+      ...(ctx.values.strict ? { user_id: item.user_id } : item),
+      nickname: ctx.values.string(item.nickname ?? item.nick ?? ''), remark: ctx.values.string(item.remark ?? '')
+    }))
+  },
 
-    // 发送名片赞
-    send_like: async params => {
-      state.responseData = await bot.sendLike?.(params.user_id, params.times) ?? false;
-      if (!state.responseData) {
-        throw { message: '今日同一好友点赞数已达上限', noLog: true };
-      }
-    },
-    // 删除好友
-    delete_friend: async params => {
-      await bot.deleteFriend?.(params.user_id) || await bot.pickFriend(params.user_id)?.delete?.()
-    },
-    // 删除单向好友
-    // TODO delete_unidirectional_friend
+  async get_unidirectional_friend_list ({ bot, values }) {
+    const list = asRecords(bot.sl, 'user_id')
+    const mapped = await values.users(list.map(row => row.user_id))
+    return list.map((item, index) => ({ ...item, user_id: mapped[index] }))
+  },
 
-    // --------------------------------------------------------
-    // 消息
-    // 有关消息操作的 API
-    // --------------------------------------------------------
+  async send_like ({ bot }, { user_id: id, times = 1 }) {
+    if (times < 1 || times > 10) throw new ApiError('times 应为 1 到 10', invalidParams)
+    if (typeof bot.sendLike === 'function') await invoke(bot, 'sendLike', id, times)
+    else await invoke(bot.pickFriend?.(id), 'thumbUp', times)
+  },
 
-    // 发送私聊消息
-    set_friend_add_request: async params => {
-      let ret = (await bot.getSystemMsg?.() || []).filter(i => i.request_type == 'friend' && i.flag == params.flag)
-      if (ret.length > 0) {
-        ret = ret[0]
-        if (ret.approve(params.approve)) {
-          if (params.remark) {
-            bot.pickFriend(ret.user_id).setRemark(params.remark)
-          }
-        }
-      }
-    },
-    // 处理加群请求／邀请
-
+  async delete_friend ({ bot }, { user_id: id }) {
+    if (typeof bot.deleteFriend === 'function') await invoke(bot, 'deleteFriend', id)
+    else await invoke(bot.pickFriend?.(id), 'delete')
   }
 }

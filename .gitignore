@@ -1,9 +1,13 @@
 node_modules/
 Temp/
 config/config/*
-model/db/data.db
+model/db/data.db*
 model/db/data-v2.db*
 model/db/data-v3.db*
 model/satori
 **/test.js
+*.test.js
+/test/
+/scripts/run-tests.js
+/scripts/bench.js
 !.gitignore

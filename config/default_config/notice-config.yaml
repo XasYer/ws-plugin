@@ -10,6 +10,15 @@ groupIncrease: false
 # 群禁言是否上报
 groupBan: false
 
+# 群文件上传是否上报。严格模式仅含标识、名称、大小和 busid，原始模式还可能包含文件链接
+groupUpload: false
+
+# 群红包运气王是否上报
+groupLuckyKing: false
+
+# 群成员荣誉变更是否上报
+groupHonor: false
+
 # 好友添加是否上报
 friendIncrease: false
 
@@ -21,3 +30,6 @@ friendRecall: false
 
 # 群内戳一戳是否上报
 groupPoke: false
+
+# 好友戳一戳是否上报，仅对 strictMode 为 false 的连接生效
+friendPoke: false

@@ -1,28 +1,9 @@
-import { lifecycle, heartbeat } from './meta.js'
-import { makeOneBotReportMsg } from './makeMsg.js'
-import { getApiData } from './api/index.js'
-import { setLatestMsg, getLatestMsg, setMsg, getMsg, getGroupId, setGroupId, getUserId, setUserId } from './DataBase.js'
-import { TMP_DIR, decodeHtml, toImg, htmlCache, isAllUin, isExcludedUin, matchUin, resolveAllBotId } from './tool.js'
-
+export { lifecycle, heartbeat } from './meta.js'
+export { makeOneBotReportMsg } from './message/incoming.js'
+export { getApiData } from './api/index.js'
 export {
-  lifecycle,
-  heartbeat,
-  makeOneBotReportMsg,
-  getApiData,
-  setLatestMsg,
-  getLatestMsg,
-  setMsg,
-  getMsg,
-  getUserId,
-  setUserId,
-  getGroupId,
-  setGroupId,
-  TMP_DIR,
-  decodeHtml,
-  toImg,
-  htmlCache,
-  isAllUin,
-  isExcludedUin,
-  matchUin,
-  resolveAllBotId
-}
+  setLatestMsg, getLatestMsg, setMsg, getMsg, getGroupId, getGroupIds,
+  setGroupId, getUserId, getUserIds, setUserId
+} from './DataBase.js'
+export { isAllUin, isExcludedUin, matchUin, resolveAllBotId } from './bots.js'
+export { TMP_DIR, decodeHtml, toImg, htmlCache } from './tool.js'

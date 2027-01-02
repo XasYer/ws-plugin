@@ -1,10 +1,19 @@
 ﻿import { findGroupId, findUserId, findMessageId } from '../model/db/index.js'
-import moment from 'moment'
+import plugin from '../../../lib/plugins/plugin.js'
 
 const reg = /^#ws查询\s*(.+)$/
+const formatTime = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit'
+})
 const groupQuery = { find: findGroupId, integers: ['id', 'custom', 'custom_id'], ids: ['group_id'] }
 const userQuery = { find: findUserId, integers: ['id', 'custom', 'custom_id'], ids: ['user_id'] }
-const messageQuery = { find: findMessageId, integers: ['id', 'seq', 'rand', 'time'], ids: ['message_id', 'user_id', 'group_id'] }
+const messageQuery = {
+  find: findMessageId,
+  integers: ['id', 'time'],
+  ids: ['self_id', 'message_id', 'user_id', 'group_id'],
+  sequences: ['seq', 'rand']
+}
 const queries = new Map([
   ...['g', '-g', 'group'].map(type => [type, groupQuery]),
   ...['u', '-u', 'user'].map(type => [type, userQuery]),
@@ -33,6 +42,9 @@ function parseWhere (args, query) {
     let values
     if (query.integers.includes(key)) {
       values = [parseInteger(value)]
+    } else if (query.sequences?.includes(key)) {
+      // 新表的序号可以是含前导零、平台前缀或超过安全整数范围的文本。
+      values = [value]
     } else if (query.ids.includes(key)) {
       if (value.startsWith('string:')) values = [stringId(value.slice(7))]
       else if (value.startsWith('number:')) values = [parseInteger(value.slice(7))]
@@ -87,12 +99,12 @@ export class findDB extends plugin {
         return true
       }
       for (const field of ['createdAt', 'updatedAt']) {
-        result[field] = moment(result[field]).utcOffset(8).format('YYYY-MM-DD HH:mm:ss')
+        if (result[field] != null) result[field] = formatTime.format(new Date(result[field]))
       }
       await e.reply(Object.entries(result).map(([key, value]) => `${key}: ${value}`).join('\n'), true)
     } catch (error) {
-      logger.error('[ws-plugin]', error)
-      await e.reply(`执行失败: ${error.message}`, true)
+      logger.error('[ws-plugin] 数据库查询失败', error.name)
+      await e.reply('查询执行失败，请检查参数和数据库状态', true)
     }
     return true
   }

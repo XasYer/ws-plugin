@@ -1,218 +1,92 @@
+import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import plugin from '../../../lib/plugins/plugin.js'
-import lodash from 'lodash'
-import { createRequire } from 'module'
-import { Restart } from '../../other/restart.js'
 import common from '../../../lib/common/common.js'
 
-const require = createRequire(import.meta.url)
-const { exec, execSync } = require('child_process')
+const run = promisify(execFile)
+const directory = fileURLToPath(new URL('../', import.meta.url))
+let updating = false
 
-let uping = false
+async function git (...args) {
+  // 从压缩包安装时，禁止 Git 向上找到宿主仓库并误更新云崽。
+  if (!existsSync(new URL('../.git', import.meta.url))) throw new Error('missing_repository')
+  const { stdout } = await run('git', args, {
+    cwd: directory, windowsHide: true, timeout: 120000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }
+  })
+  return stdout.trim()
+}
+
+function errorText (error) {
+  if (error.message === 'missing_repository') return '未找到 ws-plugin 的 Git 仓库，请检查安装目录'
+  if (error.code === 'ENOENT') return '未找到 Git，请先安装 Git'
+  if (error.killed || /timed out/i.test(error.stderr)) return 'Git 操作超时，请检查网络连接'
+  if (/conflict|overwritten|fast-forward|divergent/i.test(error.stderr + error.stdout)) return '本地修改或分支冲突，请检查插件目录的 git status'
+  return 'Git 操作失败，请在插件目录检查仓库状态和远程连接'
+}
+
+async function restart (event) {
+  try {
+    const { Restart } = await import('../../other/restart.js')
+    await new Restart(event).restart()
+  } catch {
+    await event.reply('自动重启不可用，请手动重启云崽')
+  }
+}
 
 export class update extends plugin {
-    constructor() {
-        super({
-            name: '[ws-plugin] 插件更新',
-            dsc: '[ws-plugin] 插件更新',
-            event: 'message',
-            priority: 1,
-            rule: [
-                {
-                    reg: '^#ws(插件)?(强制)?更新$',
-                    fnc: 'update'
-                },
-                {
-                    reg: '^#ws(插件)?更新日志$',
-                    fnc: 'updateLog'
-                }
-            ]
-        })
-        this.typeName = 'ws-plugin'
+  constructor () {
+    super({
+      name: '[ws-plugin] 插件更新', event: 'message', priority: 1,
+      rule: [
+        { reg: /^#ws(插件)?(强制)?更新$/, fnc: 'update', permission: 'master' },
+        { reg: /^#ws(插件)?更新日志$/, fnc: 'updateLog' }
+      ]
+    })
+  }
+
+  async update () {
+    if (!this.e.isMaster) return false
+    if (updating) return this.reply('更新正在进行，请勿重复操作')
+    updating = true
+    try {
+      const before = await git('rev-parse', 'HEAD')
+      const force = this.e.msg.includes('强制')
+      await this.reply(force ? '开始强制更新' : '开始更新 ws-plugin')
+      if (force && await git('status', '--porcelain', '--untracked-files=no')) {
+        await git('stash', 'push', '--message', 'ws-plugin before forced update')
+        await this.reply('本地已跟踪文件的修改已保存到 git stash，可在插件目录恢复')
+      }
+      await git('pull', force ? '--rebase' : '--ff-only')
+      const after = await git('rev-parse', 'HEAD')
+      const time = await git('log', '-1', '--format=%cd', '--date=format:%F %T')
+      if (after === before) return this.reply(`ws-plugin 已是最新版本\n最后更新于 ${time}`)
+      await this.reply(`ws-plugin 已更新，准备重启云崽\n最后更新于 ${time}`)
+      await this.updateLog(before)
+      setTimeout(() => restart(this.e).catch(() => logger.warn('[ws-plugin] 自动重启失败')), 2000)
+    } catch (error) {
+      // Git 错误可能包含带凭据的远程 URL，不能原样发到聊天或日志。
+      await this.reply(errorText(error))
+    } finally {
+      updating = false
     }
+    return true
+  }
 
-    async update() {
-        if (!this.e.isMaster) return false
-        if (uping) {
-            await this.reply('已有命令更新中..请勿重复操作')
-            return
-        }
-        /** 获取插件 */
-        let plugin = 'ws-plugin'
-
-        /** 检查git安装 */
-        if (!await this.checkGit()) return
-
-        /** 执行更新 */
-        await this.runUpdate(plugin)
-
-        /** 是否需要重启 */
-        if (this.isUp) {
-            // await this.reply('即将执行重启，以应用更新')
-            setTimeout(() => this.restart(), 2000)
-        }
+  async updateLog (before) {
+    const range = typeof before === 'string' && /^[0-9a-f]{40,64}$/.test(before) ? [before + '..HEAD'] : []
+    try {
+      const log = await git('log', '-100', '--no-merges', '--format=[%cd] %s', '--date=format:%F %T', ...range)
+      if (!log) return this.reply('暂无更新日志')
+      const entries = log.split('\n')
+      const title = `ws-plugin 更新日志，共 ${entries.length} 条`
+      const content = entries.join('\n\n')
+      const message = await common.makeForwardMsg?.(this.e, [content], title)
+      await this.reply(message || title + '\n' + content)
+    } catch (error) {
+      await this.reply(errorText(error))
     }
-
-    restart() {
-        new Restart(this.e).restart()
-    }
-
-    async checkGit() {
-        let ret = await execSync('git --version', { encoding: 'utf-8' })
-        if (!ret || !ret.includes('git version')) {
-            await this.reply('请先安装git')
-            return false
-        }
-
-        return true
-    }
-
-    async runUpdate(plugin = '') {
-        this.isNowUp = false
-
-        let cm = `cd "plugins/${plugin}" && git pull --no-rebase`
-
-        let type = '更新'
-        if (this.e.msg.includes('强制')) {
-            type = '强制更新'
-            cm = `cd "plugins/${plugin}" && git reset --hard && git pull --rebase --allow-unrelated-histories`
-        }
-
-        this.oldCommitId = await this.getcommitId(plugin)
-
-        await this.reply(`开始执行${type}操作...`)
-        uping = true
-        let ret = await this.execSync(cm)
-        uping = false
-
-        if (ret.error) {
-            logger.mark(`${this.e.logFnc} 更新失败：${this.typeName}`)
-            this.gitErr(ret.error, ret.stdout)
-            return false
-        }
-
-        let time = await this.getTime(plugin)
-
-        if (/Already up|已经是最新/g.test(ret.stdout)) {
-            await this.reply(`${this.typeName}已经是最新\n最后更新时间：${time}`)
-        } else {
-            await this.reply(`${this.typeName}更新成功\n更新时间：${time}`)
-            this.isUp = true
-            let log = await this.getLog(plugin)
-            await this.reply(log)
-        }
-
-        logger.mark(`${this.e.logFnc} 最后更新时间：${time}`)
-
-        return true
-    }
-
-    async gitErr(err, stdout) {
-        let msg = '更新失败！'
-        let errMsg = err.toString()
-        stdout = stdout.toString()
-
-        if (errMsg.includes('Timed out')) {
-            let remote = errMsg.match(/'(.+?)'/g)[0].replace(/'/g, '')
-            await this.reply(msg + `\n连接超时：${remote}`)
-            return
-        }
-
-        if (/Failed to connect|unable to access/g.test(errMsg)) {
-            let remote = errMsg.match(/'(.+?)'/g)[0].replace(/'/g, '')
-            await this.reply(msg + `\n连接失败：${remote}`)
-            return
-        }
-
-        if (errMsg.includes('be overwritten by merge')) {
-            await this.reply(msg + `存在冲突：\n${errMsg}\n` + '请解决冲突后再更新，或者执行#ws强制更新，放弃本地修改')
-            return
-        }
-
-        if (stdout.includes('CONFLICT')) {
-            await this.reply([msg + '存在冲突\n', errMsg, stdout, '\n请解决冲突后再更新，或者执行#ws强制更新，放弃本地修改'])
-            return
-        }
-
-        await this.reply([errMsg, stdout])
-    }
-
-    async getcommitId(plugin = '') {
-        let cm = `cd "plugins/${plugin}" && git rev-parse --short HEAD`
-
-        let commitId = await execSync(cm, { encoding: 'utf-8' })
-        commitId = lodash.trim(commitId)
-
-        return commitId
-    }
-
-    async getTime(plugin = '') {
-        let cm = `cd "plugins/${plugin}" && git log -1 --pretty=format:"%cd" --date=format:"%F %T"`
-
-        let time = ''
-        try {
-            time = await execSync(cm, { encoding: 'utf-8' })
-            time = lodash.trim(time)
-        } catch (error) {
-            logger.error(error.toString())
-            time = '获取时间失败'
-        }
-
-        return time
-    }
-
-    async execSync(cmd) {
-        return new Promise((resolve, reject) => {
-            exec(cmd, { windowsHide: true }, (error, stdout, stderr) => {
-                resolve({ error, stdout, stderr })
-            })
-        })
-    }
-
-    async getLog(plugin = '') {
-        let cm = 'git log -100 --pretty="%h||[%cd] %s" --date=format:"%F %T"'
-        if (plugin) cm = `cd "plugins/${plugin}" && ${cm}`
-
-        let logAll
-        try {
-            logAll = await execSync(cm, { encoding: 'utf-8' })
-        } catch (error) {
-            logger.error(error.toString())
-            await this.reply(error.toString())
-        }
-
-        if (!logAll) return false
-
-        logAll = logAll.trim().split('\n')
-
-        let log = []
-        for (let str of logAll) {
-            str = str.split('||')
-            if (str[0] == this.oldCommitId) break
-            if (str[1].includes('Merge branch')) continue
-            log.push(str[1])
-        }
-        let line = log.length
-        log = log.join('\n\n')
-
-        if (log.length <= 0) return ''
-
-        let end = ''
-        try {
-            cm = 'git config -l'
-            if (plugin) cm = `cd "plugins/${plugin}" && ${cm}`
-            end = await execSync(cm, { encoding: 'utf-8' })
-            end = end.match(/remote\..*\.url=.+/g).join('\n\n').replace(/remote\..*\.url=/g, '')
-        } catch (error) {
-            logger.error(error.toString())
-            await this.reply(error.toString())
-        }
-
-        return common.makeForwardMsg(this.e, [log, end], `${plugin || 'ws-plugin'} 更新日志，共${line}条`)
-    }
-
-    async updateLog() {
-        let log = await this.getLog('ws-plugin')
-        await this.reply(log)
-    }
-
+    return true
+  }
 }

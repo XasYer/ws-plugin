@@ -1,145 +1,109 @@
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { TMP_DIR } from '../tool.js'
-import common from '../../../../lib/common/common.js'
+import { TMP_DIR } from '../temp.js'
+import { downloadFile } from '../net.js'
+import { isOneBot } from '../bots.js'
+import { callOneBot } from './onebot.js'
+import { mapUserFields } from './contacts.js'
+import { invoke, requireFields } from './error.js'
 
-export function createFileApi (state) {
-  const { bot, name } = state
-  return {
-    upload_group_file: async params => {
-      await bot.pickGroup(params.group_id).fs?.upload?.(params.file, params.folder || '/', params.name)
-    },
-    // 删除群文件
-    delete_group_file: async params => {
-      await bot.pickGroup(params.group_id).fs?.rm?.(params.file_id)
-    },
-    // 创建群文件文件夹
-    create_group_file_folder: async params => {
-      await bot.pickGroup(params.group_id).fs?.mkdir?.(params.name)
-    },
-    // 删除群文件文件夹
-    delete_group_folder: async params => {
-      await bot.pickGroup(params.group_id).fs?.rm?.(params.folder_id)
-    },
-    // 获取群文件系统信息
-    get_group_file_system_info: async params => {
-      let ret = await bot.pickGroup(params.group_id).fs?.df?.()
-      state.responseData = {
-        file_count: ret?.file_count || 0,
-        limit_count: ret?.max_file_count || 0,
-        used_space: ret?.used || 0,
-        total_space: ret?.total || 0
-      }
-    },
-    // 获取群根目录文件列表
-    get_group_root_files: async (params) => {
-      let list = await bot.pickGroup(params.group_id).fs?.ls?.()
-      let files = []
-      let folders = []
-      let nickname = {}
-      if (Array.isArray(list) && list.length > 0) {
-        for (const item of list) {
-          let user_id = item.user_id
-          if (!nickname[user_id]) {
-            nickname[user_id] = (await bot.getStrangerInfo(item.user_id)).nickname
-          }
-          if (item.is_dir) {
-            folders.push({
-              group_id: params.group_id,
-              folder_id: item.fid,
-              folder_name: item.name,
-              create_time: item.create_time,
-              creator: item.user_id,
-              creator_name: nickname[user_id],
-              total_file_count: item.file_count
-            })
-          } else {
-            files.push({
-              group_id: params.group_id,
-              file_id: item.fid,
-              file_name: item.name,
-              busid: item.busid,
-              file_size: item.size,
-              upload_time: item.create_time,
-              dead_time: item.duration,
-              modify_time: item.create_time,
-              download_times: item.download_times,
-              uploader: item.user_id,
-              uploader_name: nickname[user_id]
-            })
-          }
-        }
-      }
-      state.responseData = {
-        files,
-        folders
-      }
-    },
-    // 获取群子目录文件列表
-    get_group_files_by_folder: async params => {
-      let list = await bot.pickGroup(params.group_id).fs?.ls?.(params.folder_id)
-      let files = []
-      let folders = []
-      let nickname = {}
-      if (Array.isArray(list) && list.length > 0) {
-        for (const item of list) {
-          let user_id = item.user_id
-          if (!nickname[user_id]) {
-            nickname[user_id] = (await bot.getStrangerInfo(item.user_id)).nickname
-          }
-          if (item.is_dir) {
-            folders.push({
-              group_id: params.group_id,
-              folder_id: item.fid,
-              folder_name: item.name,
-              create_time: item.create_time,
-              creator: item.user_id,
-              creator_name: nickname[user_id],
-              total_file_count: item.file_count
-            })
-          } else {
-            files.push({
-              group_id: params.group_id,
-              file_id: item.fid,
-              file_name: item.name,
-              busid: item.busid,
-              file_size: item.size,
-              upload_time: item.create_time,
-              dead_time: item.duration,
-              modify_time: item.create_time,
-              download_times: item.download_times,
-              uploader: item.user_id,
-              uploader_name: nickname[user_id]
-            })
-          }
-        }
-      }
-      state.responseData = {
-        files,
-        folders
-      }
-    },
-    // 获取群文件资源链接
-    get_group_file_url: async params => {
-      let file = await bot.pickGroup(params.group_id).fs?.download?.(params.file_id)
-      state.responseData = {
-        url: file?.url
-      }
-    },
-    // 上传私聊文件
-    upload_private_file: async params => {
-      await bot.pickFriend(params.user_id).sendFile?.(params.file, params.name)
-    },
+function groupFs (ctx, params) {
+  return ctx.bot.pickGroup?.(params.group_id)?.fs
+}
 
-    // 下载文件到缓存目录
-    download_file: async params => {
-      // 暂不支持 headers 自定义请求头
-      const file = join(TMP_DIR, randomUUID({ disableEntropyCache: true }))
-      if (await common.downFile(params.url, file)) {
-        state.responseData = {
-          file
+async function listFiles (ctx, params, folder) {
+  const response = await invoke(groupFs(ctx, params), 'ls', folder)
+  const data = response?.data ?? response
+  const group_id = await ctx.values.group(params.group_id)
+  // TRSS OneBot 直接返回 {files, folders}。ICQQ 则混合返回文件和目录。
+  if (!Array.isArray(data)) {
+    const files = await mapUserFields(data.files ?? [], ['uploader'], ctx.values)
+    const folders = await mapUserFields(data.folders ?? [], ['creator'], ctx.values)
+    return {
+      files: files.map(item => ({ ...item, group_id: ctx.values.strict ? group_id : item.group_id ?? group_id })),
+      folders: folders.map(item => ({ ...item, group_id: ctx.values.strict ? group_id : item.group_id ?? group_id }))
+    }
+  }
+  const files = []
+  const folders = []
+  const names = new Map()
+  const userIds = await ctx.values.users(data.map(item => item.user_id ?? 0))
+  for (const [index, item] of data.entries()) {
+    if (!names.has(item.user_id)) {
+      const member = ctx.bot.gml?.get(params.group_id)?.get(item.user_id)
+      let name = member?.card || member?.nickname || item.nickname
+      if (!name && item.user_id != null && ctx.bot.getStrangerInfo) {
+        try {
+          name = (await ctx.bot.getStrangerInfo(item.user_id))?.nickname
+        } catch {
+          // 昵称不可用不影响群文件信息。
         }
       }
-    },
+      names.set(item.user_id, name ?? '')
+    }
+    const nickname = names.get(item.user_id)
+    if (item.is_dir) {
+      folders.push({
+        group_id, folder_id: item.fid, folder_name: item.name, create_time: item.create_time,
+        creator: userIds[index], creator_name: nickname, total_file_count: item.file_count
+      })
+    } else {
+      files.push({
+        group_id, file_id: item.fid, file_name: item.name, busid: item.busid, file_size: item.size,
+        upload_time: item.create_time, dead_time: item.duration, modify_time: item.modify_time ?? item.create_time,
+        download_times: item.download_times, uploader: userIds[index], uploader_name: nickname
+      })
+    }
+  }
+  return { files, folders }
+}
+
+export const fileApi = {
+  async upload_group_file (ctx, params) {
+    requireFields(params, 'file', 'name')
+    await invoke(groupFs(ctx, params), 'upload', params.file, params.folder || '/', params.name)
+  },
+  async delete_group_file (ctx, params) {
+    requireFields(params, 'file_id')
+    await invoke(groupFs(ctx, params), 'rm', params.file_id, params.busid)
+  },
+  async create_group_file_folder (ctx, params) {
+    requireFields(params, 'name')
+    await invoke(groupFs(ctx, params), 'mkdir', params.name)
+  },
+  async delete_group_folder (ctx, params) {
+    requireFields(params, 'folder_id')
+    const fs = groupFs(ctx, params)
+    if (isOneBot(ctx.bot) && !fs?.rmdir) {
+      await callOneBot(ctx.bot, 'delete_group_folder', { group_id: params.group_id, folder_id: params.folder_id })
+      return
+    }
+    await invoke(fs, typeof fs?.rmdir === 'function' ? 'rmdir' : 'rm', params.folder_id)
+  },
+  async get_group_file_system_info (ctx, params) {
+    const result = await invoke(groupFs(ctx, params), 'df')
+    const fs = result?.data ?? result
+    return {
+      file_count: fs.file_count ?? 0, limit_count: fs.limit_count ?? fs.max_file_count ?? 0,
+      used_space: fs.used_space ?? fs.used ?? 0, total_space: fs.total_space ?? fs.total ?? 0
+    }
+  },
+  get_group_root_files: (ctx, params) => listFiles(ctx, params),
+  async get_group_files_by_folder (ctx, params) {
+    requireFields(params, 'folder_id')
+    return listFiles(ctx, params, params.folder_id)
+  },
+  async get_group_file_url (ctx, params) {
+    requireFields(params, 'file_id')
+    const file = await invoke(groupFs(ctx, params), 'download', params.file_id, params.busid)
+    return { url: file?.url ?? file?.data?.url }
+  },
+  async upload_private_file ({ bot }, params) {
+    requireFields(params, 'user_id', 'file')
+    await invoke(bot.pickFriend?.(params.user_id), 'sendFile', params.file, params.name)
+  },
+  async download_file (ctx, params) {
+    requireFields(params, 'url')
+    return { file: await downloadFile(params.url, join(TMP_DIR, randomUUID())) }
   }
 }

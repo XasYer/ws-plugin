@@ -1,57 +1,93 @@
-import { Config, Version, sendSocketList } from '../components/index.js'
+import Config from '../components/Config.js'
+import { sendSocketList } from '../components/WebSocket.js'
 import { setMsg } from './DataBase.js'
-import { matchUin } from './tool.js'
+import { oneBotValues } from './onebotValues.js'
+import { eventBotId, isIcqq, matchUin } from './bots.js'
+import { sameId, wireJson } from './ids.js'
+import { privatePeerId } from './message/native.js'
 
-const reportTypes = new Set([1, 2, 4])
+export { eventIds, getEventTime } from './onebotValues.js'
 
-export function getReportConnections (selfId) {
-  return sendSocketList.filter(connection => connection.status === 1 &&
-    reportTypes.has(Number(connection.type)) &&
-    matchUin(connection.uin, selfId, connection.other?.excludeUin))
+export function groupByMode (connections) {
+  const groups = new Map()
+  for (const connection of connections) {
+    const values = oneBotValues(connection.strictMode)
+    if (!groups.has(values)) groups.set(values, [])
+    groups.get(values).push(connection)
+  }
+  return groups
+}
+
+export async function reportEvent (connections, selfId, build) {
+  await Promise.all(Array.from(groupByMode(connections), async ([values, clients]) => {
+    const event = await build(values)
+    if (event) reportTo(clients, wireJson(event), selfId)
+  }))
+}
+
+export function getReportConnections (selfId, event) {
+  const group = event.group_id
+  const ownMessage = event.message_type != null && sameId(selfId, event.user_id)
+  if (ownMessage && Config.ignoreSelf) return []
+  return sendSocketList.filter(connection => {
+    const options = connection.other
+    if (ownMessage && options.ignoreSelf) return false
+    if (group != null && (!allows(options.yesGroup, group) || includes(options.noGroup, group))) return false
+    return matchUin(connection.uin, selfId, options.excludeUin) && connection.canReportFor(selfId)
+  })
+}
+
+function includes (list, id) {
+  return Array.isArray(list) && list.some(item => sameId(item, id))
+}
+
+function allows (list, id) {
+  return !Array.isArray(list) || !list.length || includes(list, id)
 }
 
 export function isEventAllowed (event) {
+  if (!Config.reportingEnabled) return false
   if (Config.muteStop && (event.group?.mute_left > 0 || event.group?.all_muted)) return false
-  if (event.group_id) {
-    const allows = list => !Array.isArray(list) || !list.length || list.some(id => id == event.group_id)
-    const blocks = list => Array.isArray(list) && list.some(id => id == event.group_id)
-    if (!allows(Config.whiteGroup) || !allows(Config.yesGroup) || blocks(Config.blackGroup) || blocks(Config.noGroup)) return false
-  }
-  return !(event.user_id && Array.isArray(Config.blackQQ) && Config.blackQQ.some(id => id == event.user_id))
+  const { group_id: group, user_id: user } = event
+  const host = Config.other
+  if (group != null && (!allows(host.whiteGroup, group) || !allows(Config.yesGroup, group) ||
+    includes(host.blackGroup, group) || includes(Config.noGroup, group))) return false
+  return user == null || (allows(host.whiteUser, user) && allows(host.whiteQQ, user) &&
+    !includes(host.blackUser, user) && !includes(host.blackQQ, user))
 }
 
-export function getEventTime (value) {
-  if (value == null || value === '') return Math.floor(Date.now() / 1000)
-  const numeric = value instanceof Date ? value.getTime() : Number(value)
-  if (Number.isFinite(numeric)) {
-    const seconds = value instanceof Date || Math.abs(numeric) >= 1e12 ? numeric / 1000 : numeric
-    return Math.floor(seconds)
+export function reportTo (connections, payload, selfId) {
+  for (const connection of connections) {
+    try {
+      connection.send(payload, selfId)
+    } catch (error) {
+      logger.error(`[ws-plugin] ${connection.name} 事件发送失败：${error.name}`)
+    }
   }
-  const milliseconds = typeof value === 'string' ? Date.parse(value) : NaN
-  return Math.floor((Number.isFinite(milliseconds) ? milliseconds : Date.now()) / 1000)
 }
 
+const wrapped = new WeakSet()
+
+/** 保留 ICQQ 原始回复语义。记录回执出错不能让其他插件误以为消息发送失败。 */
 export function wrapEventReply (event) {
-  if (Version.isTrss && event.bot?.version?.name !== 'ICQQ') return
-  const isGroup = event.isGroup ?? (event.group_id != null)
-  const reply = typeof event.reply === 'function' ? event.reply : (...args) => {
-    if (isGroup && typeof event.group?.sendMsg === 'function') return event.group.sendMsg(...args)
-    if (!isGroup && typeof event.friend?.sendMsg === 'function') return event.friend.sendMsg(...args)
-    const contact = isGroup ? event.bot?.pickGroup?.(event.group_id) : event.bot?.pickFriend?.(event.user_id)
-    return contact?.sendMsg?.(...args)
-  }
+  if (!isIcqq(event.bot)) return
+  if (wrapped.has(event) || typeof event.reply !== 'function') return
+  const descriptor = Object.getOwnPropertyDescriptor(event, 'reply')
+  if (!descriptor && !Object.isExtensible(event)) return
+  if (descriptor && !descriptor.writable && !descriptor.set) return
+  const reply = event.reply
+  const self_id = eventBotId(event)
+  const group_id = event.message_type === 'private' ? undefined : event.group_id
+  const user_id = group_id == null ? privatePeerId(event, self_id) ?? event.user_id : self_id
   event.reply = async function (...args) {
     const result = await reply.apply(this, args)
     if (result?.message_id != null) {
-      await setMsg({
-        message_id: result.message_id,
-        time: result.time,
-        seq: result.seq,
-        rand: result.rand,
-        user_id: event.user_id,
-        group_id: event.group_id
+      const { message_id, time, seq, rand } = result
+      await setMsg({ self_id, message_id, time, seq, rand, user_id, group_id }).catch(error => {
+        logger.warn(`[ws-plugin] 回复消息映射保存失败：${error.name}`)
       })
     }
     return result
   }
+  wrapped.add(event)
 }

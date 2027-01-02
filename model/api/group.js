@@ -1,362 +1,243 @@
-import fetch from 'node-fetch'
-import { isExcludedUin } from '../tool.js'
-import { Version } from '../../components/index.js'
-import { getMsg, getUserId, getGroupId } from '../DataBase.js'
-import { ApiError, invalidParams, unsupportedAction } from './error.js'
+import { ApiError, checkResult, invalidParams, invoke, requireFields, unsupportedAction } from './error.js'
+import { asRecords, contactInfo, contactList, publicFields } from './contacts.js'
+import { callOneBot } from './onebot.js'
+import { isOneBot } from '../bots.js'
+import { firstMessageId } from '../message/native.js'
+import { flagEnabled, memberRole, sexOf } from '../onebotFields.js'
 
-export function createGroupApi (state) {
-  const { bot, adapter, name, isAll, excludeUin } = state
+const honorTypes = ['talkative', 'performer', 'legend', 'strong_newbie', 'emotion']
+
+function honorMember (row, userId) {
+  return { user_id: userId, nickname: String(row.nickname ?? row.nick ?? ''), avatar: String(row.avatar ?? row.avatar_url ?? '') }
+}
+
+function queryData (result, label, list = false) {
+  if (result == null) throw new ApiError(`当前适配器未提供${label}`, unsupportedAction)
+  checkResult(result, label)
+  const data = result.retcode === 0 || result.status === 'ok' ? result.data : result
+  if (list) {
+    if (data instanceof Map || Array.isArray(data)) return data
+  } else if (!Array.isArray(data)) {
+    const info = publicFields(data)
+    if (Object.keys(info).length) return info
+  }
+  throw new ApiError(`适配器未返回有效的${label}`)
+}
+
+async function queryInfo (label, contact, refresh, direct, cached) {
+  // 只有 info 属性的联系人可能持有旧快照。明确要求刷新时优先调用宿主查询方法。
+  const info = refresh && typeof contact?.getInfo !== 'function' ? undefined : await contactInfo(contact, refresh)
+  const result = info ?? await direct()
+  if (result == null && refresh) throw new ApiError(`刷新${label}失败，适配器没有返回数据`)
+  return queryData(result ?? cached() ?? contact, label)
+}
+
+function groupInfo (row, values) {
   return {
-    set_group_add_request: async params => {
-      let type = params.sub_type || params.type
-      let ret = (await bot.getSystemMsg?.() || []).filter(i => i.request_type == 'group' && i.sub_type == type && i.flag == params.flag)
-      if (ret.length > 0) {
-        ret = ret[0]
-        ret.approve(params.approve)
-        // 不会写拒绝理由捏
-      }
-    },
+    ...(values.strict ? { group_id: row.group_id } : {
+      ...row,
+      group_memo: row.group_memo ?? row.group_name,
+      group_create_time: row.group_create_time ?? row.create_time,
+      group_level: row.group_level ?? row.grade
+    }),
+    group_name: values.string(row.group_name ?? row.name ?? ''),
+    member_count: values.int32(row.member_count ?? 0),
+    max_member_count: values.int32(row.max_member_count ?? 0)
+  }
+}
 
-    // --------------------------------------------------------
-    // 群信息
-    // 群信息相关 API
-    // --------------------------------------------------------
+function memberInfo (row, groupId, userId, values) {
+  const role = row.role ?? (row.is_owner ? 'owner' : row.is_admin ? 'admin' : 'member')
+  return {
+    ...(values.strict ? {} : { ...row, shut_up_timestamp: row.shut_up_timestamp ?? row.shutup_time ?? 0 }),
+    group_id: groupId, user_id: userId,
+    nickname: values.string(row.nickname ?? row.nick ?? row.card ?? ''),
+    card: values.string(row.card ?? ''), age: values.int32(row.age ?? 0), area: values.string(row.area ?? ''),
+    sex: values.strict ? sexOf(row.sex) : row.sex ?? 'unknown', role: values.strict ? memberRole(row) : role,
+    join_time: values.time32(row.join_time ?? 0), last_sent_time: values.time32(row.last_sent_time ?? 0),
+    level: values.string(row.level ?? ''), title: values.string(row.title ?? ''), title_expire_time: values.time32(row.title_expire_time ?? 0),
+    unfriendly: values.strict ? flagEnabled(row.unfriendly) : row.unfriendly ?? false,
+    card_changeable: values.strict ? flagEnabled(row.card_changeable) : row.card_changeable ?? false
+  }
+}
 
-    // 获取群信息
-    get_group_info: async params => {
-      try {
-        const group = await bot.pickGroup(params.group_id)
-        state.responseData = await group.info || await group.info?.() || await group.getInfo?.()
-      } catch (error) {
-        logger.warn(`[ws-plugin] get_group_info error group_id: ${params.group_id}`)
-      } finally {
-        if (!state.responseData) {
-          state.responseData = {
-            group_id: params.group_id,
-            group_name: 'QQ群'
-          }
-        }
-      }
-      state.responseData.group_id = await getGroupId({ group_id: params.group_id })
-      if (state.responseData.group_name) {
-        state.responseData.group_memo = state.responseData.group_name
-      }
-      if (state.responseData.create_time) {
-        state.responseData.group_create_time = state.responseData.create_time
-      }
-      if (state.responseData.grade) {
-        state.responseData.group_level = state.responseData.grade
-      }
-    },
-    // 获取群列表
-    get_group_list: async params => {
-      let list = await bot.getGroupArray?.() || await bot.getGroupList?.() || []
-      if (list instanceof Map) {
-        list = Array.from(list.values())
-      }
-      state.responseData = []
-      for (const i of list) {
-        if (!i.group_id || (isAll && (i.group_id === 'stdin' || isExcludedUin(i.bot_id, excludeUin)))) continue
-        i.group_id = await getGroupId({ group_id: i.group_id })
-        if (i.group_name) {
-          i.group_memo = i.group_name
-        }
-        if (i.create_time) {
-          i.group_create_time = i.create_time
-        }
-        if (i.grade) {
-          i.group_level = i.grade
-        }
-        state.responseData.push(i)
-      }
-    },
-    // 获取群成员信息
-    get_group_member_info: async ({ group_id, user_id }) => {
-      try {
-        const group = await bot.pickGroup(group_id).pickMember(user_id)
-        state.responseData = await group?.info || await group.info?.() || await group.getInfo?.() || await bot.getGroupMemberInfo?.(group_id, user_id)
-      } catch (error) {
-        logger.warn(`[ws-plugin] get_group_member_info error group_id: ${group_id} user_id: ${user_id}`)
-      } finally {
-        if (!state.responseData) {
-          state.responseData = {
-            group_id,
-            user_id,
-            nickname: adapter?.name || 'QQ用户',
-            card: adapter?.name || 'QQ用户',
-            sex: 'unknown',
-            last_sent_time: 0,
-            role: 'member'
-          }
-        }
-      }
-      state.responseData.group_id = await getGroupId({ group_id })
-      state.responseData.user_id = await getUserId({ user_id })
-      if (state.responseData.shutup_time) {
-        state.responseData.shut_up_timestamp = state.responseData.shutup_time
-      }
-      if (!state.responseData.last_sent_time) {
-        state.responseData.last_sent_time = Date.now()
-      }
-      if (!state.responseData.role) {
-        state.responseData.role = 'member'
-      }
-      if (!state.responseData.card) {
-        state.responseData.card = state.responseData.nickname || state.responseData.nick || 'QQ用户'
-      }
-      if (!state.responseData.nickname) {
-        state.responseData.nickname = state.responseData.card || 'QQ用户'
-      }
-      if (!state.responseData.sex) {
-        state.responseData.sex = 'unknown'
-      }
-    },
-    // 获取群成员列表
-    get_group_member_list: async (params) => {
-      const group = await bot.pickGroup(params.group_id)
-      let list = await group.getMemberMap?.() || await group.getMemberList?.() || []
-      if (list instanceof Map) {
-        list = Array.from(list.values())
-      }
-      const group_id = await getGroupId({ group_id: params.group_id })
-      for (const i in list) {
-        list[i].group_id = group_id
-        list[i].user_id = await getUserId({ user_id: list[i].user_id })
-        if (list[i].group_name) {
-          list[i].group_memo = list[i].group_name
-        }
-        if (list[i].shutup_time) {
-          list[i].shut_up_timestamp = list[i].shutup_time
-        }
-        if (!list[i].last_sent_time) {
-          list[i].last_sent_time = Date.now()
-        }
-        if (!list[i].role) {
-          list[i].role = 'member'
-        }
-        if (!list[i].sex) {
-          list[i].sex = 'unknown'
-        }
-      }
-      state.responseData = list
-    },
-    // 获取群荣誉信息
-    // TODO get_group_honor_info
-    // 获取群系统消息
-    get_group_system_msg: async params => {
-      let invited_requests = []
-      let join_requests = []
-      for (const i of (await bot.getSystemMsg?.() || [])) {
-        if (i.request_type == 'group') {
-          switch (i.sub_type) {
-            case 'add':
-              join_requests.push({
-                request_id: i.seq,
-                requester_uin: i.user_id,
-                requester_nick: i.nickname,
-                message: i.comment,
-                group_id: i.group_id,
-                group_name: i.group_name,
-                checked: false, // 好像这个只能获取没处理的
-                actor: 0
-              })
-              break
-            case 'invite':
-              invited_requests.push({
-                request_id: i.seq,
-                invitor_uin: i.user_id,
-                invitor_nick: i.nickname,
-                group_id: i.group_id,
-                group_name: i.group_name,
-                checked: false, // 同上
-                actor: 0
-              })
-              break
-            default:
-              break
-          }
-        }
-      }
-      state.responseData = {
-        invited_requests,
-        join_requests
-      }
-    },
-    // 获取精华消息列表
-    get_essence_msg_list: async params => {
-      state.responseData = []
-      let is_end = false; let page_start = 0; let page_limit = 50
-      while (!is_end && !Version.isTrss) {
-        let res = await fetch(`https://qun.qq.com/cgi-bin/group_digest/digest_list?bkn=${bot.bkn}&group_code=${params.group_id}&page_start=${page_start}&page_limit=${page_limit}`, {
-          headers: {
-            Cookie: bot.cookies['qun.qq.com']
-          }
-        }).then(r => r.json())
-        if (res.retcode !== 0) return
-        if (res.data?.is_end === false) {
-          page_start++
-        } else if (res.data?.is_end === true) {
-          is_end = true
-        }
-        for (const i of res.data.msg_list) {
-          state.responseData.push({
-            sender_id: i.sender_uin,
-            sender_nick: i.sender_nick,
-            sender_time: i.sender_time,
-            operator_id: i.add_digest_uin,
-            operator_nick: i.add_digest_nick,
-            operator_time: i.add_digest_time,
-            message_id: i.msg_random
-          })
-        }
-      }
-    },
-    // 获取群 @全体成员 剩余次数
-    get_group_at_all_remain: async params => {
-      let ret = await bot.pickGroup(params.group_id)
-      state.responseData = {
-        can_at_all: ret?.is_admin || false,
-        // 群内所有管理当天剩余 @全体成员 次数 不会获取捏
-        remain_at_all_count_for_group: ret.getAtAllRemainder?.() || 0,
-        remain_at_all_count_for_uin: ret.getAtAllRemainder?.() || 0
-      }
-    },
+async function groupAction (bot, group, direct, contact, ...args) {
+  if (typeof bot[direct] === 'function') {
+    await invoke(bot, direct, group, ...args)
+    return
+  }
+  const target = bot.pickGroup?.(group)
+  if (typeof target?.[contact] === 'function') {
+    await invoke(target, contact, ...args)
+    return
+  }
+  if (contact === 'muteAll') {
+    await invoke(target, 'setWholeBan', ...args)
+    return
+  }
+  const memberMethod = { setTitle: 'setTitle', setCard: 'setCard', setAdmin: 'setAdmin', muteMember: 'mute', kickMember: 'kick' }[contact]
+  if (!memberMethod) throw new ApiError(`当前适配器不支持 ${contact}`, unsupportedAction)
+  const [user, ...rest] = args
+  const member = target?.pickMember?.(user) ?? bot.pickMember?.(group, user)
+  await invoke(member, memberMethod, ...rest)
+}
 
-    // --------------------------------------------------------
-    // 群设置
-    // 群设置相关 API
-    // --------------------------------------------------------
+async function essence (ctx, add) {
+  const { bot, mapping } = ctx
+  const method = add ? 'setEssenceMessage' : 'removeEssenceMessage'
+  requireFields(mapping, 'group_id')
+  if (typeof bot[method] === 'function') await invoke(bot, method, firstMessageId(mapping))
+  else {
+    requireFields(mapping, 'seq')
+    if (bot.adapter?.id !== 'Milky') requireFields(mapping, 'rand')
+    await invoke(bot.pickGroup?.(mapping.group_id), add ? 'addEssence' : 'removeEssence', mapping.seq, mapping.rand)
+  }
+}
 
-    // 设置群名
-    set_group_name: async params => {
-      await bot.setGroupName?.(params.group_id, params.group_name) || await bot.pickGroup(params.group_id)?.setName?.(params.group_name)
-    },
-    // 设置群头像
-    set_group_portrait: async params => {
-      await bot.setGroupPortrait?.(params.group_id, params.file) || await bot.pickGroup(params.group_id)?.setAvatar?.(params.file)
-    },
-    // 设置群管理员
-    set_group_admin: async params => {
-      await bot.setGroupAdmin?.(params.group_id, params.user_id, params.enable) || await bot.pickGroup(params.group_id)?.setAdmin?.(params.user_id, params.enable)
-    },
-    // 设置群名片 ( 群备注 )
-    set_group_card: async params => {
-      await bot.setGroupCard?.(params.group_id, params.user_id, params.card) || await bot.pickGroup(params.group_id)?.setCard?.(params.user_id, params.card)
-    },
-    // 设置群组专属头衔
-    set_group_special_title: async params => {
-      await bot.setGroupSpecialTitle?.(params.group_id, params.user_id, params.special_title, params.duration || -1) || await bot.pickGroup(params.group_id)?.setTitle?.(params.user_id, params.special_title, params.duration || -1)
-    },
+export const groupApi = {
+  async get_group_info ({ bot, values }, { group_id: id, no_cache: refresh }) {
+    const group = bot.pickGroup?.(id)
+    const info = await queryInfo('群信息', group, refresh, () => bot.getGroupInfo?.(id, refresh), () => bot.gl?.get(id))
+    return groupInfo({ ...info, group_id: await values.group(info.group_id ?? id) }, values)
+  },
 
-    // --------------------------------------------------------
-    // 群操作
-    // 群操作相关 API
-    // --------------------------------------------------------
+  async get_group_list (ctx) {
+    return (await contactList(ctx, 'Group')).map(row => groupInfo(row, ctx.values))
+  },
 
-    // 群单人禁言
-    set_group_ban: async (params) => {
-      const { group_id: groupId, user_id: userId } = params
-      const duration = params.duration ?? 1800
-      if (groupId == null || userId == null || duration < 0) {
-        throw new ApiError('缺少群号、用户 ID 或禁言时长无效', invalidParams)
+  async get_group_member_info ({ bot, values }, { group_id: group, user_id: user, no_cache: refresh }) {
+    const member = bot.pickMember?.(group, user) ?? bot.pickGroup?.(group)?.pickMember?.(user)
+    const info = await queryInfo('群成员信息', member, refresh,
+      () => bot.getGroupMemberInfo?.(group, user, refresh), () => bot.gml?.get(group)?.get(user))
+    return memberInfo(info, await values.group(info.group_id ?? group), await values.user(info.user_id ?? user), values)
+  },
+
+  async get_group_member_list ({ bot, adapter, values }, { group_id: id }) {
+    const group = bot.pickGroup?.(id)
+    const cache = bot.gml?.get(id)
+    // QQBot 的 gml 也包含从消息事件单独缓存的成员。只有主动分页才能取得完整名单。
+    const map = adapter?.name === 'QQBot' ? await group?.getMemberMap?.(true) : await group?.getMemberMap?.()
+    const result = map ?? await group?.getMemberArray?.() ??
+      await group?.getMemberList?.() ?? await bot.getGroupMemberList?.(id) ?? cache
+    const value = queryData(result, '群成员列表', true)
+    const rows = asRecords(value, 'user_id', cache)
+    if (rows.length !== (value.size ?? value.length) || rows.some(row => row.user_id == null)) {
+      throw new ApiError('适配器返回的群成员缺少用户 ID')
+    }
+    const [groupId, userIds] = await Promise.all([
+      values.group(id), values.users(rows.map(row => row.user_id))
+    ])
+    return rows.map((row, i) => memberInfo(row, values.strict ? groupId : row.group_id ?? id, userIds[i], values))
+  },
+
+  async get_group_system_msg ({ accounts, values }) {
+    const invited_requests = []
+    const join_requests = []
+    const requests = []
+    for (const { bot, uin } of accounts) {
+      for (const item of await bot.getSystemMsg?.() ?? []) {
+        if (item.request_type === 'group') requests.push({ uin, item })
       }
-      const hasDirectMethod = typeof bot.setGroupBan === 'function'
-      if (hasDirectMethod && (await bot.setGroupBan(groupId, userId, duration)) !== false) return
-      const group = bot.pickGroup?.(groupId)
-      if (typeof group?.muteMember === 'function') {
-        if ((await group.muteMember(userId, duration)) !== false) return
-      } else if (!hasDirectMethod) {
-        throw new ApiError('当前适配器不支持群禁言', unsupportedAction)
+    }
+    const [groups, users, botIds] = await Promise.all([
+      values.groups(requests.map(({ item }) => item.group_id)),
+      values.users(requests.map(({ item }) => item.user_id)),
+      accounts.length > 1 ? values.users(requests.map(({ uin }) => uin)) : undefined
+    ])
+    for (const [i, { item }] of requests.entries()) {
+      const base = {
+        request_id: item.seq ?? item.flag, group_name: item.group_name,
+        group_id: groups[i], checked: false, actor: 0
       }
-      throw new ApiError('群禁言执行失败')
-    },
-    // 群全员禁言
-    set_group_whole_ban: async params => {
-      await bot.setGroupWholeBan?.(params.group_id, params.enable) || await bot.pickGroup(params.group_id)?.muteAll?.(params.enable)
-    },
-    // 群匿名用户禁言 没有匿名了
-    set_group_anonymous_ban: async params => {
-      let flag = params.anonymous?.flag || params.anonymous_flag || params.flag
-      await bot.setGroupAnonymousBan?.(params.group_id, flag, params.duration)
-    },
-    // 设置精华消息
-    set_essence_msg: async params => {
-      let msg = (await getMsg({ id: params.message_id }))
-      if (msg) await bot.setEssenceMessage?.(msg.message_id) || await bot.pickGroup(params.group_id)?.addEssence?.(msg.seq, msg.rand)
-    },
-    // 移出精华消息
-    delete_essence_msg: async params => {
-      let msg = (await getMsg({ id: params.message_id }))
-      if (msg) await bot.removeEssenceMessage?.(msg.message_id) || await bot.pickGroup(params.group_id)?.removeEssence?.(msg.seq, msg.rand)
-    },
-    // 群打卡
-    send_group_sign: async params => {
-      await bot.sendGroupSign?.(params.group_id) || await bot.pickGroup(params.group_id)?.sign?.()
-    },
-    // 群设置匿名 没有匿名了
-    set_group_anonymous: async params => {
-      await bot.setGroupAnonymous?.(params.group_id, params.enable)
-    },
-    // 发送群公告 TODO
-    _send_group_notice: async params => {
-      // await bot.sendGroupNotice(params.group_id, params.content)
-      if (!Version.isTrss) {
-        await fetch(`https://web.qun.qq.com/cgi-bin/announce/add_qun_notice?bkn=${bot.bkn}`, {
-          method: 'POST',
-          body: `qid=${params.group_id}&bkn=${bot.bkn}&text=${params.content}&pinned=0&type=1&settings={"is_show_edit_card":1,"tip_window_type":1,"confirm_required":1}`,
-          headers: {
-            Cookie: bot.cookies['qun.qq.com']
-          }
-        })
+      if (botIds) base.bot_id = botIds[i]
+      if (item.sub_type === 'invite') invited_requests.push({ ...base, invitor_uin: users[i], invitor_nick: item.nickname })
+      if ((item.sub_type ?? 'add') === 'add') join_requests.push({ ...base, requester_uin: users[i], requester_nick: item.nickname, message: item.comment })
+    }
+    return { invited_requests, join_requests }
+  },
+
+  async get_group_at_all_remain ({ bot }, { group_id: id }) {
+    const group = bot.pickGroup?.(id)
+    if (typeof group?.getAtAllRemainder !== 'function') return callOneBot(bot, 'get_group_at_all_remain', { group_id: id })
+    const remaining = await invoke(group, 'getAtAllRemainder')
+    if (typeof remaining === 'object') return remaining
+    return {
+      can_at_all: !!group?.is_admin, remain_at_all_count_for_group: remaining, remain_at_all_count_for_uin: remaining
+    }
+  },
+
+  async get_group_honor_info ({ bot, values }, { group_id: group, type = 'all' }) {
+    if (values.strict && type !== 'all' && !honorTypes.includes(type)) throw new ApiError('无效的群荣誉类型', invalidParams)
+    const response = isOneBot(bot) ? await callOneBot(bot, 'get_group_honor_info', { group_id: group, type })
+      : await invoke(bot.pickGroup?.(group), 'getHonorInfo', type)
+    const data = response?.data ?? response
+    if (!values.strict || data == null) return data
+    const result = { group_id: await values.group(data.group_id ?? group) }
+    if (type === 'all' || type === 'talkative') {
+      const current = data.current_talkative
+      const id = current?.user_id ?? current?.uin
+      result.current_talkative = id == null ? null : {
+        ...honorMember(current, await values.user(id)), day_count: values.int32(current.day_count)
       }
-    },
-    // 获取群公告 TODO
-    _get_group_notice: async params => {
-      if (!Version.isTrss) {
-        let res = await fetch(`https://web.qun.qq.com/cgi-bin/announce/get_t_list?bkn=${bot.bkn}&qid=${params.group_id}&ft=23&s=-1&n=20`, {
-          headers: {
-            Cookie: bot.cookies['qun.qq.com']
-          }
-        }).then(r => r.json())
-        state.responseData = []
-        if (res.feeds) {
-          for (const i of res.feeds) {
-            let item = {
-              sender_id: i.u,
-              publish_time: i.pubt,
-              message: {
-                text: i.msg.text
-              },
-              images: []
-            }
-            if (i.pics) {
-              for (const pic of i.pics) {
-                item.images.push({
-                  height: pic.h,
-                  width: pic.w,
-                  id: pic.id
-                })
-              }
-            }
-            state.responseData.push(item)
-          }
-        }
-      }
-    },
-    // 群组踢人
-    set_group_kick: async params => {
-      await bot.setGroupKick?.(params.group_id, params.user_id, params.reject_add_request || false) || await bot.pickGroup(params.group_id)?.kickMember?.(params.user_id, params.reject_add_request || false)
-    },
-    // 退出群组
-    set_group_leave: async params => {
-      await bot.setGroupLeave?.(params.group_id) || await bot.pickGroup(params.group_id)?.quit?.()
-    },
+    }
+    for (const kind of type === 'all' ? honorTypes : [type]) {
+      const key = `${kind}_list`
+      const rows = Array.isArray(data[key]) ? data[key].filter(row => (row?.user_id ?? row?.uin) != null) : []
+      const ids = await values.users(rows.map(row => row.user_id ?? row.uin))
+      result[key] = rows.map((row, i) => ({ ...honorMember(row, ids[i]), description: String(row.description ?? '') }))
+    }
+    return result
+  },
 
-    // --------------------------------------------------------
-    // 文件
-    // --------------------------------------------------------
-
-    // 上传群文件
-
+  async set_group_name ({ bot }, params) {
+    requireFields(params, 'group_name')
+    await groupAction(bot, params.group_id, 'setGroupName', 'setName', params.group_name)
+  },
+  async set_group_portrait ({ bot }, params) {
+    requireFields(params, 'file')
+    await groupAction(bot, params.group_id, 'setGroupPortrait', 'setAvatar', params.file)
+  },
+  async set_group_admin ({ bot }, { group_id, user_id, enable = true }) {
+    await groupAction(bot, group_id, 'setGroupAdmin', 'setAdmin', user_id, enable)
+  },
+  async set_group_card ({ bot }, { group_id, user_id, card = '' }) {
+    await groupAction(bot, group_id, 'setGroupCard', 'setCard', user_id, card)
+  },
+  async set_group_special_title ({ bot }, { group_id, user_id, special_title = '', duration = -1 }) {
+    await groupAction(bot, group_id, 'setGroupSpecialTitle', 'setTitle', user_id, special_title, duration)
+  },
+  async set_group_ban ({ bot }, { group_id, user_id, duration = 1800 }) {
+    if (duration < 0) throw new ApiError('禁言时长无效', invalidParams)
+    await groupAction(bot, group_id, 'setGroupBan', 'muteMember', user_id, duration)
+  },
+  async set_group_whole_ban ({ bot }, { group_id, enable = true }) {
+    await groupAction(bot, group_id, 'setGroupWholeBan', 'muteAll', enable)
+  },
+  async set_group_anonymous_ban ({ bot }, params) {
+    if (params.duration < 0) throw new ApiError('禁言时长无效', invalidParams)
+    const flag = params.anonymous?.flag ?? params.anonymous_flag ?? params.flag
+    if (!flag) throw new ApiError('需要匿名用户标识', invalidParams)
+    if (typeof bot.setGroupAnonymousBan === 'function') {
+      await invoke(bot, 'setGroupAnonymousBan', params.group_id, flag, params.duration ?? 1800)
+    } else {
+      await callOneBot(bot, 'set_group_anonymous_ban', {
+        group_id: params.group_id, anonymous_flag: flag, duration: params.duration ?? 1800
+      })
+    }
+  },
+  set_essence_msg: ctx => essence(ctx, true),
+  delete_essence_msg: ctx => essence(ctx, false),
+  async send_group_sign ({ bot }, { group_id }) {
+    await groupAction(bot, group_id, 'sendGroupSign', 'sign')
+  },
+  async set_group_anonymous ({ bot }, { group_id, enable = true }) {
+    if (typeof bot.setGroupAnonymous === 'function') await invoke(bot, 'setGroupAnonymous', group_id, enable)
+    else await callOneBot(bot, 'set_group_anonymous', { group_id, enable })
+  },
+  async set_group_kick ({ bot }, { group_id, user_id, reject_add_request = false }) {
+    await groupAction(bot, group_id, 'setGroupKick', 'kickMember', user_id, reject_add_request)
+  },
+  async set_group_leave ({ bot }, { group_id, is_dismiss = false }) {
+    await groupAction(bot, group_id, 'setGroupLeave', 'quit', is_dismiss)
   }
 }

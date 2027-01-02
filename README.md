@@ -1,240 +1,94 @@
 # ws-plugin
 
-## 圣经
+将 [Miao-Yunzai](https://github.com/yoimiya-kokomi/Miao-Yunzai) 或 [TRSS-Yunzai](https://gitee.com/TimeRainStarSky/Yunzai) 的消息、通知和请求转为 OneBot v11 事件，供 [NoneBot2](https://github.com/nonebot/nonebot2)、[zhenxun_bot](https://github.com/HibiKier/zhenxun_bot)、[ZeroBot-Plugin](https://github.com/FloatTech/ZeroBot-Plugin) 等应用使用。应用也可以通过 HTTP 或 WebSocket 调用云崽当前账号的能力。
 
-不使用，那开发的用处何在?不提交bug，那 issue的意义在哪里?解决问题是开发者应有的义务，有问题，那就要去解决完善，你的话我甚至觉得你没参与过开发，你如何论证我发视频是错误的?请问你有什么办法解决目前的协议问题?B站不引人注目，那请问QQ群是谁的地盘?我做视频为了引导开发者解决问题，请问你做了什么?如果你真想为bot做贡献，应该去提交is和pr，而不是在这里当鸵鸟以为不用就没人管了，我希望你作为一个开发者面对问题应该去解决它而不是把头埋进沙子假装看不见它,你不让我们用bot的居心何在?
+| 使用场景 | 文档 |
+| --- | --- |
+| 第一次接入，修改 YAML 或锅巴配置 | [四种连接、过滤条件和全部配置项](docs/configuration.md) |
+| 一个端口接多个 Bot，指定消息由谁发送 | [账号路由、接口与事件](docs/onebot.md) |
+| 升级、回滚、核对旧消息或控制数据库大小 | [SQLite 存储与迁移](docs/storage.md) |
+| 改代码、定位问题、核对性能数据 | [模块结构与验证方法](docs/development.md) |
 
-## 介绍
-ws-plugin 为 Miao-Yunzai 和 TRSS-Yunzai 提供 OneBot v11 协议适配。
+## 安装 dev 分支
 
-### 什么是onebot
+使用支持 Node.js 20.19 或更高版本的云崽，在云崽根目录运行以下命令。已安装的用户先阅读[升级与回滚](docs/storage.md#升级与回滚)，保留当前配置和数据库备份。
 
-OneBot 是一个聊天机器人应用接口标准，旨在统一不同聊天平台上的机器人应用开发接口，使开发者只需编写一次业务逻辑代码即可应用到多种机器人平台。
-
-### 可以用ws-plugin实现什么功能
-
-* 可以同时连接多个使用 OneBot 协议的机器人，包括 NoneBot2、zhenxun_bot 和 ZeroBot-Plugin。 [NoneBot2](https://github.com/nonebot/nonebot2) · [zhenxun_bot](https://github.com/HibiKier/zhenxun_bot) · [ZeroBot-Plugin](https://github.com/FloatTech/ZeroBot-Plugin)
-
-
-### 支持的云崽版本
-
-#### [Miao-Yunzai](https://gitee.com/yoimiya-kokomi/Miao-Yunzai)
-
-作为客户端:
-  - onebot v11
-    -  反向 WebSocket
-    -  正向 WebSocket
-    -  正向http
-    -  反向http
-
-#### [TRSS-Yunzai](https://gitee.com/TimeRainStarSky/Yunzai)
-
-作为客户端:
-  - OneBot v11（字符串类型的 `user_id` 和 `group_id` 会映射为从 1 开始自增的数字 ID）
-    -  反向 WebSocket
-    -  正向 WebSocket
-    -  正向http
-    -  反向http
-
-## 安装与更新
-
-### 使用Git安装（推荐）
-
-请将 ws-plugin 放在云崽的 `plugins` 目录下，安装依赖后重启云崽。插件使用宿主提供的 `sequelize` 和 `sqlite3`。
-
-在云崽根目录打开终端，选择以下一组命令安装。
-
-```
-#gitee
-git clone --depth=1 https://gitee.com/xiaoye12123/ws-plugin.git ./plugins/ws-plugin/
-pnpm install --filter=ws-plugin
-```
-```
-#github
-git clone --depth=1 https://github.com/XasYer/ws-plugin.git ./plugins/ws-plugin/
-pnpm install --filter=ws-plugin
+```bash
+git clone --depth=1 --branch dev https://github.com/XasYer/ws-plugin.git ./plugins/ws-plugin
+pnpm install --filter ws-plugin
 ```
 
-进行安装。安装完毕后，管理员只需发送 `#ws更新` 即可自动更新 ws-plugin。
+国内镜像见 [Gitee 仓库](https://gitee.com/xiaoye12123/ws-plugin)。插件复用宿主的 Sequelize 6 和 SQLite 驱动，TRSS 自带的 `sqlite3` 兼容层也可以使用。确认依赖安装完成后重启云崽。
 
-## 使用说明
+## 第一次接入
 
-<details>
-<summary>功能列表 | 只支持主人使用</summary>
+首次启动会创建 `plugins/ws-plugin/config/config/`。连接列表初始为 `servers: []`，下方保留四种连接的注释示例。默认配置增删字段时才同步说明，个人备注直接使用普通 `#`。下面以同机 OneBot 应用监听反向 WebSocket 为例。
 
-| 指令          | 说明                         |
-| ------------  | --------------------------- |
-| #ws帮助       | 召唤出ws插件的帮助图          |
-| #ws设置       | 进行ws插件相关设置            |
-| #ws添加连接    | 添加一个新的连接             |
-| #ws删除连接    | 删除一个已有的连接           |
-| #ws关闭连接    | 暂时关闭某个连接             |
-| #ws打开连接    | 打开关闭的连接               |
-| #ws查看连接    | 查看当前已有连接和状态        |
-| #ws重新连接    | 断开已有连接并重新连接        |
-| #ws连接说明    | 查看添加连接参数的说明        |
+1. 先在应用端确认监听地址、路径和访问令牌。
+2. 编辑 `config/config/ws-config.yaml`，将下方示例中的端口、路径、账号和令牌替换为实际值。已有配置请把条目追加到现有 `servers` 数组。
+3. 保存后查看连接日志，或向云崽发送 `#ws状态`。正向服务的“正常”表示监听已启动，反向 HTTP 的“正常”表示上报队列已启用。
 
-</details>
+```yaml
+strictMode: true
+servers:
+  - name: local-app
+    type: 1
+    address: "ws://127.0.0.1:8080/onebot/v11/ws"
+    uin: "123456789"
+    accessKey: Bearer
+    accessToken: "replace-with-your-token"
+```
 
-## onebot实现
+也可以在锅巴面板编辑，或者由主人私聊发送 `#ws添加连接`，按提示分两次输入名称与类型、地址与参数。不要在群聊发送令牌、签名密钥或带凭据的地址。对正向服务，优先绑定环回地址并配置 `accessToken`。跨主机使用受信任的网络或 TLS 代理。
 
-<details>
-<summary>已实现 CQ 码</summary>
+| 类型 | 连接方向 | 能力 |
+| --- | --- | --- |
+| 1 反向 WS | 云崽连接应用 | 调用与事件，可按角色分离 |
+| 2 正向 WS | 应用连接云崽 | `/` 双向，`/api` 仅调用，`/event` 仅事件 |
+| 3 正向 HTTP | 应用请求云崽 | GET、表单、JSON 调用 |
+| 4 反向 HTTP | 云崽向应用 POST | 事件、可选签名和快速操作 |
 
-| CQ 码        | 功能                        |
-| ------------ | --------------------------- |
-| [CQ:face]    | [QQ表情]                    |
-| [CQ:image]   | [图片]                      |
-| [CQ:record]  | [语音]                      |
-| [CQ:at]      | [@某人]                     |
-| [CQ:poke]    | [戳一戳]                    |
-| [CQ:music]   | [音乐分享]                  |
-| [CQ:music]   | [音乐自定义分享]             |
-| [CQ:reply]   | [回复]                      |
-| [CQ:node]    | [合并转发自定义节点]         |
-| [CQ:json]    | [JSON消息]                  |
+多账号可以填写 `uin: all` 或账号数组。正向服务共享一个端口，反向连接每个账号独立建立。多个 Bot 在同一群时，请通过 `X-Self-ID` 或 `params.self_id` 指定发送账号。字符串平台 ID、频道和消息引用见[账号路由](docs/onebot.md#账号路由)。
 
-[QQ表情]: https://github.com/botuniverse/onebot-11/blob/master/message/segment.md#qq-%E8%A1%A8%E6%83%85
-[图片]: https://github.com/botuniverse/onebot-11/blob/master/message/segment.md#%E5%9B%BE%E7%89%87
-[语音]: https://github.com/botuniverse/onebot-11/blob/master/message/segment.md#%E8%AF%AD%E9%9F%B3
-[@某人]: https://github.com/botuniverse/onebot-11/blob/master/message/segment.md#%E6%9F%90%E4%BA%BA
-[戳一戳]: https://github.com/botuniverse/onebot-11/blob/master/message/segment.md#%E6%88%B3%E4%B8%80%E6%88%B3
-[音乐分享]: https://github.com/botuniverse/onebot-11/blob/master/message/segment.md#%E9%9F%B3%E4%B9%90%E5%88%86%E4%BA%AB-
-[音乐自定义分享]: https://github.com/botuniverse/onebot-11/blob/master/message/segment.md#%E9%9F%B3%E4%B9%90%E8%87%AA%E5%AE%9A%E4%B9%89%E5%88%86%E4%BA%AB-
-[回复]: https://github.com/botuniverse/onebot-11/blob/master/message/segment.md#%E5%9B%9E%E5%A4%8D
-[合并转发自定义节点]: https://github.com/botuniverse/onebot-11/blob/master/message/segment.md#%E5%90%88%E5%B9%B6%E8%BD%AC%E5%8F%91%E8%87%AA%E5%AE%9A%E4%B9%89%E8%8A%82%E7%82%B9
-[JSON消息]: https://github.com/botuniverse/onebot-11/blob/master/message/segment.md#json-%E6%B6%88%E6%81%AF
+默认开启[严格模式](docs/configuration.md#严格模式)，按 OneBot v11 转换数值，过滤标准 API 请求、返回值和事件中的扩展字段。要保留平台原始 ID、时间、公开扩展字段和自定义消息段，在对应的 `servers` 条目下设置 `strictMode: false` 和 `messagePostFormat: array`。详见[原始模式的范围](docs/onebot.md#原始模式能保留什么)。同一 Bot 可以同时服务两种应用。拆分事件和调用端口时，请让同一个应用的两个端口使用相同模式。
 
-</details>
+心跳、上报格式、严格模式、消息映射保留天数、忽略云崽仅艾特、插件的艾特和前缀规则都能按连接设置。写在 `servers` 条目中，与 `address` 同级，删掉对应项即可恢复继承。参见[同一 Bot 接两个应用的示例](docs/configuration.md#每条连接如何继承)。
 
-<details>
-<summary>已实现 API</summary>
+## 常用命令
 
-### 可能符合 OneBot 标准的 API
-
-| API                   | 功能                        |
-| --------------------- | --------------------------- |
-| send_private_msg      | [发送私聊消息]               |
-| send_group_msg        | [发送群聊消息]               |
-| send_msg              | [发送消息]                   |
-| delete_msg            | [撤回消息]                   |
-| set_group_kick        | [群组踢人]                   |
-| set_group_ban         | [群组单人禁言]               |
-| set_group_anonymous_ban| [群组匿名禁言]              |
-| set_group_whole_ban   | [群组全员禁言]               |
-| set_group_admin       | [群组设置管理员]              |
-| set_group_card        | [设置群名片（群备注）]         |
-| set_group_name        | [设置群名]                   |
-| set_group_leave       | [退出群组]                   |
-| set_group_special_title| [设置群组专属头衔]           |
-| set_friend_add_request | [处理加好友请求]            |
-| set_group_add_request  | [处理加群请求/邀请]         |
-| get_login_info        | [获取登录号信息]             |
-| get_stranger_info     | [获取陌生人信息]             |
-| get_friend_list       | [获取好友列表]               |
-| get_group_info        | [获取群信息]                 |
-| get_group_list        | [获取群列表]                 |
-| get_group_member_info | [获取群成员信息]              |
-| get_group_member_list | [获取群成员列表]              |
-| get_version_info      | [获取版本信息]              |
-
-[发送私聊消息]: https://github.com/botuniverse/onebot-11/blob/master/api/public.md#send_private_msg-%E5%8F%91%E9%80%81%E7%A7%81%E8%81%8A%E6%B6%88%E6%81%AF
-[发送群聊消息]: https://github.com/botuniverse/onebot-11/blob/master/api/public.md#send_group_msg-%E5%8F%91%E9%80%81%E7%BE%A4%E6%B6%88%E6%81%AF
-[发送消息]: https://github.com/botuniverse/onebot-11/blob/master/api/public.md#send_msg-%E5%8F%91%E9%80%81%E6%B6%88%E6%81%AF
-[撤回消息]: https://github.com/botuniverse/onebot-11/blob/master/api/public.md#delete_msg-%E6%92%A4%E5%9B%9E%E6%B6%88%E6%81%AF
-[群组踢人]: https://github.com/botuniverse/onebot-11/blob/master/api/public.md#set_group_kick-%E7%BE%A4%E7%BB%84%E8%B8%A2%E4%BA%BA
-[群组单人禁言]: https://github.com/botuniverse/onebot-11/blob/master/api/public.md#set_group_ban-%E7%BE%A4%E7%BB%84%E5%8D%95%E4%BA%BA%E7%A6%81%E8%A8%80
-[群组匿名禁言]: https://github.com/botuniverse/onebot-11/blob/master/api/public.md#set_group_anonymous_ban-%E7%BE%A4%E7%BB%84%E5%8C%BF%E5%90%8D%E7%94%A8%E6%88%B7%E7%A6%81%E8%A8%80
-[群组全员禁言]: https://github.com/botuniverse/onebot-11/blob/master/api/public.md#set_group_whole_ban-%E7%BE%A4%E7%BB%84%E5%85%A8%E5%91%98%E7%A6%81%E8%A8%80
-[群组设置管理员]: https://github.com/botuniverse/onebot-11/blob/master/api/public.md#set_group_admin-%E7%BE%A4%E7%BB%84%E8%AE%BE%E7%BD%AE%E7%AE%A1%E7%90%86%E5%91%98
-[设置群名片（群备注）]: https://github.com/botuniverse/onebot-11/blob/master/api/public.md#set_group_card-%E8%AE%BE%E7%BD%AE%E7%BE%A4%E5%90%8D%E7%89%87%E7%BE%A4%E5%A4%87%E6%B3%A8
-[设置群名]: https://github.com/botuniverse/onebot-11/blob/master/api/public.md#set_group_name-%E8%AE%BE%E7%BD%AE%E7%BE%A4%E5%90%8D
-[退出群组]: https://github.com/botuniverse/onebot-11/blob/master/api/public.md#set_group_leave-%E9%80%80%E5%87%BA%E7%BE%A4%E7%BB%84
-[设置群组专属头衔]: https://github.com/botuniverse/onebot-11/blob/master/api/public.md#set_group_special_title-%E8%AE%BE%E7%BD%AE%E7%BE%A4%E7%BB%84%E4%B8%93%E5%B1%9E%E5%A4%B4%E8%A1%94
-[处理加好友请求]: https://github.com/botuniverse/onebot-11/blob/master/api/public.md#set_friend_add_request-%E5%A4%84%E7%90%86%E5%8A%A0%E5%A5%BD%E5%8F%8B%E8%AF%B7%E6%B1%82
-[处理加群请求/邀请]: https://github.com/botuniverse/onebot-11/blob/master/api/public.md#set_group_add_request-%E5%A4%84%E7%90%86%E5%8A%A0%E7%BE%A4%E8%AF%B7%E6%B1%82%E9%82%80%E8%AF%B7
-[群组单人禁言]: https://github.com/botuniverse/onebot-11/blob/master/api/public.md#set_group_ban-%E7%BE%A4%E7%BB%84%E5%8D%95%E4%BA%BA%E7%A6%81%E8%A8%80
-[获取登录号信息]: https://github.com/botuniverse/onebot-11/blob/master/api/public.md#get_login_info-%E8%8E%B7%E5%8F%96%E7%99%BB%E5%BD%95%E5%8F%B7%E4%BF%A1%E6%81%AF
-[获取陌生人信息]: https://github.com/botuniverse/onebot-11/blob/master/api/public.md#get_stranger_info-%E8%8E%B7%E5%8F%96%E9%99%8C%E7%94%9F%E4%BA%BA%E4%BF%A1%E6%81%AF
-[获取好友列表]: https://github.com/botuniverse/onebot-11/blob/master/api/public.md#get_friend_list-%E8%8E%B7%E5%8F%96%E5%A5%BD%E5%8F%8B%E5%88%97%E8%A1%A8
-[获取群信息]: https://github.com/botuniverse/onebot-11/blob/master/api/public.md#get_group_info-%E8%8E%B7%E5%8F%96%E7%BE%A4%E4%BF%A1%E6%81%AF
-[获取群列表]: https://github.com/botuniverse/onebot-11/blob/master/api/public.md#get_group_list-%E8%8E%B7%E5%8F%96%E7%BE%A4%E5%88%97%E8%A1%A8
-[获取群成员信息]: https://github.com/botuniverse/onebot-11/blob/master/api/public.md#get_group_member_info-%E8%8E%B7%E5%8F%96%E7%BE%A4%E6%88%90%E5%91%98%E4%BF%A1%E6%81%AF
-[获取群成员列表]: https://github.com/botuniverse/onebot-11/blob/master/api/public.md#get_group_member_list-%E8%8E%B7%E5%8F%96%E7%BE%A4%E6%88%90%E5%91%98%E5%88%97%E8%A1%A8
-[获取版本信息]: https://github.com/botuniverse/onebot-11/blob/master/api/public.md#get_version_info-%E8%8E%B7%E5%8F%96%E7%89%88%E6%9C%AC%E4%BF%A1%E6%81%AF
-
-### 从 go-cqhttp cv 过来的api
-
-| 拓展 API                    | 功能                    |
-| --------------------------- | ---------------------- |
-| set_group_portrait         | [设置群头像]             |
-| get_msg                    | [获取消息]               |
-| get_forward_msg            | [获取合并转发内容]        |
-| send_private_forward_msg   | [发送合并转发(私聊)]      |
-| send_group_forward_msg     | [发送合并转发(群聊)]      |
-| get_group_system_msg       | [获取群系统消息]          |
-| get_group_root_files       | [获取群根目录文件列表]     |
-| get_group_files_by_folder  | [获取群子目录文件列表]     |
-| get_group_file_url         | [获取群文件资源链接]       |
-| get_status                 | [获取状态]                |
-
-[设置群头像]: https://docs.go-cqhttp.org/api/#%E8%AE%BE%E7%BD%AE%E7%BE%A4%E5%A4%B4%E5%83%8F
-[获取消息]: https://docs.go-cqhttp.org/api/#%E8%8E%B7%E5%8F%96%E6%B6%88%E6%81%AF
-[获取合并转发内容]: https://docs.go-cqhttp.org/api/#%E8%8E%B7%E5%8F%96%E5%90%88%E5%B9%B6%E8%BD%AC%E5%8F%91%E5%86%85%E5%AE%B9
-[发送合并转发(私聊)]: https://docs.go-cqhttp.org/api/#%E5%8F%91%E9%80%81%E5%90%88%E5%B9%B6%E8%BD%AC%E5%8F%91-%E5%A5%BD%E5%8F%8B
-[发送合并转发(群聊)]: https://docs.go-cqhttp.org/api/#%E5%8F%91%E9%80%81%E5%90%88%E5%B9%B6%E8%BD%AC%E5%8F%91-%E7%BE%A4
-[获取群系统消息]: https://docs.go-cqhttp.org/api/#%E8%8E%B7%E5%8F%96%E7%BE%A4%E7%B3%BB%E7%BB%9F%E6%B6%88%E6%81%AF
-[获取群根目录文件列表]: https://docs.go-cqhttp.org/api/#%E8%8E%B7%E5%8F%96%E7%BE%A4%E6%A0%B9%E7%9B%AE%E5%BD%95%E6%96%87%E4%BB%B6%E5%88%97%E8%A1%A8
-[获取群子目录文件列表]: https://docs.go-cqhttp.org/api/#%E8%8E%B7%E5%8F%96%E7%BE%A4%E5%AD%90%E7%9B%AE%E5%BD%95%E6%96%87%E4%BB%B6%E5%88%97%E8%A1%A8
-[获取群文件资源链接]: https://docs.go-cqhttp.org/api/#%E8%8E%B7%E5%8F%96%E7%BE%A4%E6%96%87%E4%BB%B6%E8%B5%84%E6%BA%90%E9%93%BE%E6%8E%A5
-[获取状态]: https://docs.go-cqhttp.org/api/#%E8%8E%B7%E5%8F%96%E7%8A%B6%E6%80%81
-
-</details>
-
-<details>
-<summary>已实现 Event</summary>
-
-| 事件类型  | Event            |
-| -------- | ---------------- |
-| 通知事件  | [群管理员变动]    |
-| 通知事件  | [群成员减少]      |
-| 通知事件  | [群成员增加]      |
-| 通知事件  | [群禁言]          | 
-| 通知事件  | [好友添加]        |
-| 通知事件  | [群消息撤回]      |
-| 通知事件  | [好友消息撤回]    |
-| 通知事件  | [群内戳一戳]      |
-| 请求事件  | [加好友请求]      |
-| 请求事件  | [加群请求/邀请]   |
-
-[群管理员变动]: https://github.com/botuniverse/onebot-11/blob/master/event/notice.md#%E7%BE%A4%E7%AE%A1%E7%90%86%E5%91%98%E5%8F%98%E5%8A%A8
-[群成员减少]: https://github.com/botuniverse/onebot-11/blob/master/event/notice.md#%E7%BE%A4%E6%88%90%E5%91%98%E5%87%8F%E5%B0%91
-[群成员增加]: https://github.com/botuniverse/onebot-11/blob/master/event/notice.md#%E7%BE%A4%E6%88%90%E5%91%98%E5%A2%9E%E5%8A%A0
-[群禁言]: https://github.com/botuniverse/onebot-11/blob/master/event/notice.md#%E7%BE%A4%E7%A6%81%E8%A8%80
-[好友添加]: https://github.com/botuniverse/onebot-11/blob/master/event/notice.md#%E5%A5%BD%E5%8F%8B%E6%B7%BB%E5%8A%A0
-[群消息撤回]: https://github.com/botuniverse/onebot-11/blob/master/event/notice.md#%E7%BE%A4%E6%B6%88%E6%81%AF%E6%92%A4%E5%9B%9E
-[好友消息撤回]: https://github.com/botuniverse/onebot-11/blob/master/event/notice.md#%E5%A5%BD%E5%8F%8B%E6%B6%88%E6%81%AF%E6%92%A4%E5%9B%9E
-[群内戳一戳]: https://github.com/botuniverse/onebot-11/blob/master/event/notice.md#%E7%BE%A4%E5%86%85%E6%88%B3%E4%B8%80%E6%88%B3
-[加好友请求]: https://github.com/botuniverse/onebot-11/blob/master/event/request.md#%E5%8A%A0%E5%A5%BD%E5%8F%8B%E8%AF%B7%E6%B1%82
-[加群请求/邀请]: https://github.com/botuniverse/onebot-11/blob/master/event/request.md#%E5%8A%A0%E7%BE%A4%E8%AF%B7%E6%B1%82%E9%82%80%E8%AF%B7
-
-</details>
-
-## TODO
-
-1.  更详细的帮助和设置
-2.  支持更多onebot api
-3.  支持onebot v12
+| 指令 | 说明 | 权限 |
+| --- | --- | --- |
+| `#ws帮助`、`#ws连接说明`、`#ws设置` | 查看帮助、输入格式和设置面板 | 主人 |
+| `#ws添加连接`、`#ws删除连接 名称` | 新增连接或删除指定配置 | 主人 |
+| `#ws打开连接 名称`、`#ws关闭连接 名称`、`#ws重新连接 名称` | 启用、停用、重建连接 | 主人 |
+| `#ws查看连接`、`#ws状态` | 显示连接状态，只有主人私聊显示地址与账号 | 前者主人，后者公开 |
+| `#ws设置临时拦截 开启`、`#ws设置忽略自身 开启`、`#ws设置仅未处理 开启` | 将“开启”换成“关闭”可恢复 | 主人 |
+| `#ws设置严格模式 开启`、`#ws设置严格模式 local-app 关闭` | 前者修改全局默认值。后者仅修改指定连接，改用“继承”可恢复跟随全局 | 主人 |
+| `#ws设置心跳 local-app 0`、`#ws设置心跳 local-app 继承` | 单独关闭心跳或恢复全局设置，其他选项见[连接命令](docs/configuration.md#主人命令和锅巴) | 主人 |
+| `#ws设置保留天数 0` | 0 永久保留。正数限制消息映射回查时间，午夜按每个 Bot 的最长需求清理 | 主人 |
+| `#ws禁用群 123`、`#ws启用群 123` | 更新全局群过滤，省略群号时使用当前群 | 主人 |
+| `#ws查看禁用群`、`#ws添加启用群 123`、`#ws删除启用群 123` | 分别管理黑名单和白名单 | 主人 |
+| `#ws查询 m id=1`、`#ws查询 u user_id=tg_123` | 查消息或身份映射，群表用 `g` | 主人 |
+| `#ws清除缓存` | 清除插件临时文件与转图片消息缓存，保留数据库 | 主人 |
+| `#wsid`、`#ws绑定 123`、`#ws绑定群 456` | 查看原始及虚拟 ID，发起跨平台绑定 | 公开，普通用户须在目标端确认 |
+| `#ws转图片 内容`、`#ws查看 1` | 渲染文字和图片，查看本会话内未过期的编号 | 公开 |
+| `#ws版本`、`#ws更新日志` | 查看版本与提交日志 | 公开 |
+| `#ws更新`、`#ws强制更新` | 普通更新只快进，强制更新先保存已跟踪修改到 Git stash 再变基。版本变化后尝试重启云崽 | 主人 |
 
 ## 鸣谢
 
-* [miao-plugin](https://gitee.com/yoimiya-kokomi/miao-plugin) : 使用的ui代码及实现均来自miao-plugin
-* [xiaofei-plugin](https://gitee.com/xfdown/xiaofei-plugin) : 音乐自定义分享授权使用
-* [yenai-plugin](https://www.yenai.ren/) : components部分代码来源
-* [onebot](https://github.com/botuniverse/onebot) : 统一的聊天机器人应用接口标准
-* [Miao-Yunzai](https://github.com/yoimiya-kokomi/Miao-Yunzai) : 喵版Yunzai [Gitee](https://gitee.com/yoimiya-kokomi/Miao-Yunzai)
-  / [Github](https://github.com/yoimiya-kokomi/Miao-Yunzai)
+- [miao-plugin](https://gitee.com/yoimiya-kokomi/miao-plugin) 提供 UI 代码和实现参考。
+- [xiaofei-plugin](https://gitee.com/xfdown/xiaofei-plugin) 授权使用音乐自定义分享实现。
+- [yenai-plugin](https://www.yenai.ren/) 提供部分组件代码。
+- [OneBot](https://github.com/botuniverse/onebot) 制定统一的聊天机器人应用接口标准。
+- [Miao-Yunzai](https://gitee.com/yoimiya-kokomi/Miao-Yunzai) 和 [TRSS-Yunzai](https://gitee.com/TimeRainStarSky/Yunzai) 提供宿主运行环境。
 
+<details>
+<summary>圣经</summary>
+
+不使用，那开发的用处何在?不提交bug，那 issue的意义在哪里?解决问题是开发者应有的义务，有问题，那就要去解决完善，你的话我甚至觉得你没参与过开发，你如何论证我发视频是错误的?请问你有什么办法解决目前的协议问题?B站不引人注目，那请问QQ群是谁的地盘?我做视频为了引导开发者解决问题，请问你做了什么?如果你真想为bot做贡献，应该去提交is和pr，而不是在这里当鸵鸟以为不用就没人管了，我希望你作为一个开发者面对问题应该去解决它而不是把头埋进沙子假装看不见它,你不让我们用bot的居心何在?
+
+</details>
 
 ## 免责声明
 

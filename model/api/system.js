@@ -1,131 +1,82 @@
-import { Version } from '../../components/index.js'
-import { makeSendMsg } from '../makeMsg.js'
-import { ApiError, unsupportedAction } from './error.js'
+import Version from '../../components/Version.js'
+import { botStatus } from '../bots.js'
+import { ApiError, invalidParams, invoke, requireFields, unsupportedAction } from './error.js'
+import { messageApi, sendMessage } from './message.js'
+import { groupApi } from './group.js'
+import { requestApi } from './request.js'
+import { rendered } from '../context.js'
+import { clearTemp } from '../temp.js'
 
-export function createSystemApi (state) {
-  const { bot, adapter, uin, resolveParamsId } = state
-  return {
-    get_cookies: async params => {
-      state.responseData = {
-        cookies: await bot.getCookies?.(params.domain || null)
-      }
-    },
-    // 获取 CSRF Token
-    get_csrf_token: async params => {
-      state.responseData = {
-        token: await bot.getCsrfToken?.()
-      }
-    },
-    // 获取 QQ 相关接口凭证
-    get_credentials: async params => {
-      state.responseData = {
-        cookies: await bot.getCookies?.(params.domain || null),
-        token: await bot.getCsrfToken?.()
-      }
-    },
-    // 获取版本信息
-    get_version_info: async params => {
-      state.responseData = {
-        app_name: 'ws-plugin',
-        app_version: Version.version,
-        protocol_version: 'v11'
-      }
-    },
-    // 获取状态
-    get_status: async params => {
-      state.responseData = {
-        online: bot.isOnline?.() ?? true,
-        good: bot.isOnline?.() ?? true,
-        app_initialized: true,
-        app_enabled: true,
-        plugins_good: true,
-        app_good: true,
-        stat: {
-          packet_receivend: bot.stat?.recv_pkt_cnt || 0,
-          packet_send: bot.stat?.sent_pkt_cnt || 0,
-          packet_lost: bot.stat?.lost_pkt_cnt || 0,
-          message_received: bot.stat?.recv_msg_cnt || 0,
-          message_send: bot.stat?.sent_msg_cnt || 0,
-          disconnect_times: 0,
-          lost_times: bot.stat?.lost_times || 0,
-          last_message_time: bot.stat?.last_message_time || 0
-        }
-      }
-    },
-    // 重启 Go-CqHttp
-    // set_restart 什么?已经没了?
-    // 清理缓存
-    clean_cache: async params => {
-      if (typeof bot.cleanCache !== 'function') {
-        throw new ApiError('当前适配器不支持清理缓存', unsupportedAction)
-      }
-      if ((await bot.cleanCache()) === false) throw new ApiError('清理缓存失败')
-    },
-    // 重载事件过滤器
-    // TODO reload_event_filter 这是啥
-    // 对事件执行快速操作
-    '.handle_quick_operation': async ({ context, operation }) => {
-      await resolveParamsId(context, true)
-      switch (context.post_type) {
-        case 'message':
-          switch (context.message_type) {
-            case 'group':
-              if (operation.reply) {
-                const { sendMsg, quote } = await makeSendMsg({ message: operation.reply, auto_escape: operation.auto_escape }, uin, adapter)
-                if (operation.at_sender) {
-                  sendMsg.unshift(segment.at(context.user_id))
-                }
-                const group = bot.pickGroup?.(context.group_id)
-                if (typeof group?.sendMsg !== 'function') throw new ApiError('当前适配器不支持快速回复', unsupportedAction)
-                if ((await group.sendMsg(sendMsg, quote)) === false) throw new ApiError('快速回复失败')
-              }
-              if (operation.delete) {
-                await state.publicApi.delete_msg({ message_id: context.message_id })
-              }
-              if (operation.kick) {
-                await state.publicApi.set_group_kick({ group_id: context.group_id, user_id: context.user_id })
-              }
-              if (operation.ban) {
-                await state.publicApi.set_group_ban({ group_id: context.group_id, user_id: context.user_id, duration: operation.ban_duration ?? 1800 })
-              }
-              break
-            case 'private':
-              if (operation.reply) {
-                const { sendMsg, quote } = await makeSendMsg({ message: operation.reply, auto_escape: operation.auto_escape }, uin, adapter)
-                const friend = bot.pickFriend?.(context.user_id)
-                if (typeof friend?.sendMsg !== 'function') throw new ApiError('当前适配器不支持快速回复', unsupportedAction)
-                if ((await friend.sendMsg(sendMsg, quote)) === false) throw new ApiError('快速回复失败')
-              }
-              break
-          }
-          break
-        case 'request':
-          switch (context.request_type) {
-            case 'friend':
-              if (operation.approve) {
-                let ret = (await bot.getSystemMsg?.() || []).filter(i => i.request_type == 'friend' && i.flag == context.flag)
-                if (ret.length > 0) {
-                  ret = ret[0]
-                  if (ret.approve(operation.approve)) {
-                    if (operation.remark) {
-                      bot.pickFriend(ret.user_id).setRemark(operation.remark)
-                    }
-                  }
-                }
-              }
-              break
-            case 'group': {
-              let type = context.sub_type
-              let ret = (await bot.getSystemMsg?.() || []).filter(i => i.request_type == 'group' && i.sub_type == type && i.flag == context.flag)
-              if (ret.length > 0) {
-                ret = ret[0]
-                ret.approve(operation.approve)
-              }
-            }
-          }
-      }
-    },
-
-
+async function quickOperation (ctx, { context, operation }) {
+  if (context.post_type === 'request') {
+    if (operation.approve == null) return
+    const action = context.request_type === 'friend' ? 'set_friend_add_request' : 'set_group_add_request'
+    if (!['friend', 'group'].includes(context.request_type)) throw new ApiError('请求类型无效', invalidParams)
+    await requestApi[action](ctx, {
+      flag: context.flag, sub_type: context.sub_type,
+      approve: operation.approve, remark: operation.remark, reason: operation.reason
+    })
+    return
   }
+  if (context.post_type !== 'message') return
+  const group = context.message_type === 'group'
+  requireFields(context, 'user_id')
+  if (group) requireFields(context, 'group_id')
+  if (operation.reply != null && operation.reply !== '') {
+    const atSender = group && !context.anonymous && operation.at_sender !== false ? ctx.quickSenderId ?? context.user_id : undefined
+    await sendMessage(ctx, { ...context, message: operation.reply, auto_escape: operation.auto_escape }, context.message_type, atSender)
+  }
+  if (!group) return
+  if (operation.delete) await messageApi.delete_msg(ctx)
+  if (operation.kick && !context.anonymous) await groupApi.set_group_kick(ctx, context)
+  if (operation.ban) {
+    const ban = context.anonymous ? groupApi.set_group_anonymous_ban : groupApi.set_group_ban
+    await ban(ctx, { ...context, duration: operation.ban_duration ?? 1800 })
+  }
+}
+
+export const systemApi = {
+  async get_cookies ({ bot }, { domain }) {
+    const cookies = await invoke(bot, 'getCookies', domain ?? null)
+    if (cookies == null) throw new ApiError('当前适配器未提供 Cookie', unsupportedAction)
+    return { cookies }
+  },
+  async get_csrf_token ({ bot, values }) {
+    const token = await invoke(bot, 'getCsrfToken')
+    if (token == null) throw new ApiError('当前适配器未提供 CSRF Token', unsupportedAction)
+    const number = values.int32(token, null)
+    if (number == null) throw new ApiError('适配器未提供有效的 CSRF Token', unsupportedAction)
+    return { token: number }
+  },
+  async get_credentials (ctx, params) {
+    const { cookies } = await systemApi.get_cookies(ctx, params)
+    const { token } = await systemApi.get_csrf_token(ctx)
+    return ctx.values.strict ? { cookies, csrf_token: token } : { cookies, csrf_token: token, token }
+  },
+  get_version_info () {
+    return { app_name: 'ws-plugin', app_version: Version.version, protocol_version: 'v11' }
+  },
+  async get_status ({ bot, values }) {
+    if (values.strict) return botStatus(bot)
+    const stat = bot?.stat ?? {}
+    return {
+      ...await botStatus(bot), app_initialized: true, app_enabled: true, plugins_good: true, app_good: true,
+      stat: {
+        packet_received: stat.recv_pkt_cnt ?? 0, packet_send: stat.sent_pkt_cnt ?? 0,
+        packet_lost: stat.lost_pkt_cnt ?? 0, message_received: stat.recv_msg_cnt ?? 0,
+        message_send: stat.sent_msg_cnt ?? stat.send_msg_cnt ?? 0,
+        disconnect_times: stat.disconnect_times ?? 0, lost_times: stat.lost_times ?? 0,
+        last_message_time: stat.last_message_time ?? 0
+      }
+    }
+  },
+  async clean_cache ({ bot }) {
+    if (typeof bot.cleanCache === 'function') await invoke(bot, 'cleanCache')
+    await clearTemp()
+    rendered.clear()
+  },
+  set_restart () {
+    throw new ApiError('本插件不提供远程重启云崽的接口', unsupportedAction)
+  },
+  '.handle_quick_operation': quickOperation
 }

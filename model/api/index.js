@@ -1,147 +1,57 @@
-import { isAllUin, isExcludedUin } from '../tool.js'
-import { getLatestMsg, getUserId, getGroupId, setMsg } from '../DataBase.js'
-import { createAccountApi } from './account.js'
-import { createFriendApi } from './friend.js'
-import { createMessageApi } from './message.js'
-import { createGroupApi } from './group.js'
-import { createFileApi } from './file.js'
-import { createSystemApi } from './system.js'
-import { createGuildApi } from './guild.js'
-import { ApiError, invalidParams, unknownAction } from './error.js'
-import { normalizeApiParams } from './params.js'
+import { accountApi } from './account.js'
+import { friendApi } from './friend.js'
+import { messageApi } from './message.js'
+import { mediaApi } from './media.js'
+import { groupApi } from './group.js'
+import { groupNoticeApi } from './groupNotice.js'
+import { fileApi } from './file.js'
+import { systemApi } from './system.js'
+import { guildApi } from './guild.js'
+import { requestApi } from './request.js'
+import { ApiError, invalidParams, requireFields, unknownAction } from './error.js'
+import { normalizeApiParams, routingHints } from './params.js'
+import { routeAction } from './routing.js'
+import Config from '../../components/Config.js'
+import { resolveServerSettings } from '../../components/settings.js'
 
-function isNumericId (value) {
-  if (typeof value === 'string') return /^-?(0|[1-9]\d*)$/.test(value) && Number.isSafeInteger(Number(value))
-  return Number.isSafeInteger(value)
+const actions = Object.freeze({
+  ...accountApi, ...friendApi, ...messageApi, ...mediaApi, ...groupApi, ...groupNoticeApi,
+  ...fileApi, ...requestApi, ...systemApi, ...guildApi
+})
+export const supportedActions = Object.freeze(Object.keys(actions))
+
+const userActions = new Set([
+  'get_stranger_info', 'send_like', 'delete_friend', 'get_group_member_info',
+  'set_group_ban', 'set_group_kick', 'set_group_special_title', 'set_group_admin', 'set_group_card'
+])
+const groupActions = new Set([
+  ...Object.keys(groupApi), ...Object.keys(groupNoticeApi),
+  ...Object.keys(fileApi).filter(action => action.includes('_group_')), 'get_group_msg_history'
+])
+for (const action of ['get_group_list', 'get_group_system_msg', 'set_essence_msg', 'delete_essence_msg']) {
+  groupActions.delete(action)
 }
 
-function createAllowedBotProxy (excludeUin) {
-  if (typeof Bot === 'undefined' || !Array.isArray(Bot.uin) || !excludeUin) return Bot
-  const list = Array.isArray(excludeUin) ? excludeUin : [excludeUin]
-  if (!list.some(i => i != null && i !== '')) return Bot
-  const getAllowedIds = () => Bot.uin.filter(id => id && id !== 'stdin' && !isExcludedUin(id, list))
-  return new Proxy(Bot, {
-    get (target, prop) {
-      if (prop === 'pickGroup') {
-        return (groupId, strict) => {
-          const gid = isNumericId(groupId) ? Number(groupId) : groupId
-          const ids = getAllowedIds()
-          const hit = ids.find(id => target[id]?.gl?.has?.(gid) || target[id]?.gl?.has?.(groupId))
-          if (hit) return target[hit].pickGroup(groupId)
-          if (strict || ids.length === 0) return false
-          return target[ids[0]]?.pickGroup?.(groupId)
-        }
-      }
-      if (prop === 'pickFriend' || prop === 'pickUser') {
-        return (userId, strict) => {
-          const uid = isNumericId(userId) ? Number(userId) : userId
-          const ids = getAllowedIds()
-          const hit = ids.find(id => {
-            if (target[id]?.fl?.has?.(uid) || target[id]?.fl?.has?.(userId)) return true
-            for (const ml of target[id]?.gml?.values?.() || []) {
-              if (ml?.has?.(uid) || ml?.has?.(userId)) return true
-            }
-            return false
-          })
-          if (hit) return target[hit].pickFriend(userId)
-          if (strict || ids.length === 0) return false
-          return target[ids[0]]?.pickFriend?.(userId)
-        }
-      }
-      const val = target[prop]
-      return typeof val === 'function' ? val.bind(target) : val
-    }
-  })
+export function prepareAction (api, input = {}, strictMode = true) {
+  if (typeof api !== 'string' || !api) throw new ApiError('缺少有效的 API action', invalidParams)
+  const action = api.replace(/_(async|rate_limited)$/, '')
+  if (!Object.hasOwn(actions, action)) throw new ApiError('未知 API', unknownAction)
+  const params = normalizeApiParams(action, input, strictMode)
+  if (userActions.has(action)) requireFields(params, 'user_id')
+  if (groupActions.has(action)) requireFields(params, 'group_id')
+  const hints = strictMode ? routingHints(action, input) : undefined
+  return { action, params, mode: api.slice(action.length), strictMode, hints }
 }
 
-async function getApiData (api, params = {}, name, uin, adapter, other = {}) {
-  if (typeof api !== 'string' || api.length === 0) {
-    throw new ApiError('缺少有效的 API action', invalidParams)
-  }
-  api = api.replace(/_async$/, '')
-  const isAll = isAllUin(uin)
-  const excludeUin = other?.excludeUin
-  const bot = isAll ? createAllowedBotProxy(excludeUin) : (Bot[uin] || Bot)
-  const resolveParamsId = async (target, skipOwnQQBot = false) => {
-    if (!adapter && !isAll) return
-    if (target.user_id != null) {
-      if (skipOwnQQBot && target.user_id == uin && adapter?.name == 'QQBot') {
-        target.user_id = String(target.user_id)
-      } else if (isNumericId(target.user_id)) {
-        target.user_id = await getUserId({ custom: target.user_id, like: adapter?.user_like })
-      }
-    }
-    if (isNumericId(target.group_id)) {
-      target.group_id = await getGroupId({ custom: target.group_id, like: adapter?.group_like })
-    }
-  }
-  const getReplyContext = (type, targetId) => {
-    if (!isAll) return getLatestMsg(uin, type, targetId)
-
-    const contacts = type === 'group' ? Bot.gl : Bot.fl
-    const contact = contacts?.get?.(targetId) ?? (isNumericId(targetId) ? contacts?.get?.(Number(targetId)) : undefined)
-    const botId = contact?.bot_id
-    const isAllowed = id => id != null && id !== 'stdin' && !isExcludedUin(id, excludeUin)
-    if (isAllowed(botId)) {
-      const context = getLatestMsg(botId, type, targetId)
-      if (context) return context
-    }
-    const ids = Array.isArray(Bot.uin) ? Bot.uin : [Bot.uin]
-    let latest = null
-    for (const id of ids) {
-      if (!isAllowed(id)) continue
-      const context = getLatestMsg(id, type, targetId)
-      if (context && (!latest || context.time > latest.time)) latest = context
-    }
-    return latest
-  }
-  const state = { bot, adapter, uin, name, isAll, excludeUin, getReplyContext, resolveParamsId, sendRet: null, responseData: null }
-  const publicApi = {
-    ...createAccountApi(state),
-    ...createFriendApi(state),
-    ...createMessageApi(state),
-    ...createGroupApi(state),
-    ...createFileApi(state),
-    ...createSystemApi(state),
-    ...createGuildApi(state)
-  }
-  state.publicApi = publicApi
-
-  if (Object.hasOwn(publicApi, api)) {
-    params = normalizeApiParams(api, params)
-    await resolveParamsId(params, true)
-    await publicApi[api](params)
-    if (state.sendRet) {
-      if (adapter?.name === 'QQ频道Bot' && Array.isArray(state.sendRet.message_id)) {
-        state.sendRet = { ...state.sendRet, message_id: state.sendRet.message_id[0] }
-      }
-      let messageId = null
-      if (state.sendRet.message_id != null) {
-        const saved = await setMsg({
-          message_id: state.sendRet.message_id,
-          time: state.sendRet.time,
-          seq: state.sendRet.seq,
-          rand: state.sendRet.rand,
-          user_id: params.user_id,
-          group_id: params.group_id
-        })
-        messageId = saved.id
-      }
-      state.responseData = { ...state.sendRet, message_id: messageId }
-    }
-    const del = ['bot', 'group', 'friend', 'member', 'guild', 'channel']
-    if (state.responseData) {
-      for (const i of del) {
-        if (state.responseData[i] && typeof state.responseData[i] != 'boolean') {
-          delete state.responseData[i]
-        }
-      }
-    }
-    return state.responseData
-  }
-  throw new ApiError(`未知 API: ${api}`, unknownAction)
+export async function executeAction ({ action, params, strictMode, hints }, connection) {
+  const ctx = await routeAction(action, params, connection, strictMode, hints)
+  return await actions[action](ctx, ctx.params) ?? null
 }
 
-export {
-  getApiData
+/** 保留原有调用入口。异步与限速由持有队列的连接处理。 */
+export async function getApiData (action, params, name, uin, adapter, other = {}) {
+  const global = Config.getDefOrConfig('ws-config')
+  const server = global.servers.find(server => server.name === name)
+  const { strictMode, messageRetentionDays } = resolveServerSettings({ ...server, ...other, name }, global)
+  return executeAction(prepareAction(action, params, strictMode), { ...other, name, uin, adapter, messageRetentionDays })
 }

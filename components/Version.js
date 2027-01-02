@@ -1,92 +1,45 @@
-import fs from 'fs'
-import lodash from 'lodash'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-let packageJson = JSON.parse(fs.readFileSync('package.json', 'utf8'))
+const root = fileURLToPath(new URL('../', import.meta.url))
+const host = new URL('../../../package.json', import.meta.url)
+const yunzai = existsSync(host) ? JSON.parse(readFileSync(host, 'utf8')).version : 'unknown'
 
-const getLine = function (line) {
-  line = line.replace(/(^\s*\*|\r)/g, '')
-  line = line.replace(/\s*`([^`]+`)/g, '<span class="cmd">$1')
-  line = line.replace(/`\s*/g, '</span>')
-  line = line.replace(/\s*\*\*([^*]+\*\*)/g, '<span class="strong">$1')
-  line = line.replace(/\*\*\s*/g, '</span>')
-  line = line.replace(/ⁿᵉʷ/g, '<span class="new"></span>')
-  return line
+function formatLine (line) {
+  return line.trim().replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/`([^`]+)`/g, '<span class="cmd">$1</span>')
+    .replace(/\*\*([^*]+)\*\*/g, '<span class="strong">$1</span>')
+    .replace(/ⁿᵉʷ/g, '<span class="new"></span>')
 }
 
-const readLogFile = function (root, versionCount = 4) {
-  let logPath = `${root}/CHANGELOG.md`
-  let logs = {}
-  let changelogs = []
-  let currentVersion
-
-  try {
-    if (fs.existsSync(logPath)) {
-      logs = fs.readFileSync(logPath, 'utf8') || ''
-      logs = logs.split('\n')
-
-      let temp = {}
-      let lastLine = {}
-      lodash.forEach(logs, (line) => {
-        if (versionCount <= -1) {
-          return false
-        }
-        let versionRet = /^#\s*([0-9a-zA-Z\\.~\s]+?)\s*$/.exec(line)
-        if (versionRet && versionRet[1]) {
-          let v = versionRet[1].trim()
-          if (!currentVersion) {
-            currentVersion = v
-          } else {
-            changelogs.push(temp)
-            if (/0\s*$/.test(v) && versionCount > 0) {
-              versionCount = 0
-            } else {
-              versionCount--
-            }
-          }
-
-          temp = {
-            version: v,
-            logs: []
-          }
-        } else {
-          if (!line.trim()) {
-            return
-          }
-          if (/^\*/.test(line)) {
-            lastLine = {
-              title: getLine(line),
-              logs: []
-            }
-            temp.logs.push(lastLine)
-          } else if (/^\s{2,}\*/.test(line)) {
-            lastLine.logs.push(getLine(line))
-          }
-        }
-      })
+function readLogFile (directory = root, versionCount = 4) {
+  const path = join(directory, 'CHANGELOG.md')
+  const changelogs = []
+  const lines = existsSync(path) ? readFileSync(path, 'utf8').split(/\r?\n/) : []
+  for (const line of lines) {
+    const header = /^#\s+([\w.+~-]+)\s*$/.exec(line)
+    if (header) {
+      if (changelogs.length >= versionCount) break
+      changelogs.push({ version: header[1], logs: [] })
+      continue
     }
-  } catch (e) {
-    // do nth
+    const entry = /^(\s*)\*\s+(.*)$/.exec(line)
+    const section = changelogs.at(-1)
+    if (!entry || !section) continue
+    const title = formatLine(entry[2])
+    if (entry[1] && section.logs.length) section.logs.at(-1).logs.push(title)
+    else section.logs.push({ title, logs: [] })
   }
-  return { changelogs, currentVersion }
+  return { changelogs, currentVersion: changelogs[0]?.version ?? 'dev' }
 }
 
-const { changelogs, currentVersion } = readLogFile(`${process.cwd()}/plugins/ws-plugin/`)
+const { changelogs, currentVersion } = readLogFile()
 
-const yunzaiVersion = packageJson.version
-const isTrss = Array.isArray(Bot.uin)
-
-let Version = {
-  isTrss,
-  get version () {
-    return currentVersion
-  },
-  get yunzai () {
-    return yunzaiVersion
-  },
-  get changelogs () {
-    return changelogs
-  },
+export default {
+  get isTrss () { return Array.isArray(globalThis.Bot?.uin) },
+  version: currentVersion,
+  yunzai,
+  changelogs,
   readLogFile
 }
-
-export default Version

@@ -1,361 +1,183 @@
+import { isDeepStrictEqual } from 'node:util'
 import Client from './Client.js'
-import { getUnsupportedConnectionLabel, normalizeConnectionType } from './connectionType.js'
-import { Config, Version } from './index.js'
-import { getUserId, isAllUin, isExcludedUin, matchUin } from '../model/index.js'
-import _ from 'lodash'
-import { once } from 'node:events'
+import Config from './Config.js'
+import { isReverse, isSupportedConnectionType } from './connectionType.js'
+import { normalizeServer } from './settings.js'
+import { isAllUin, allowedBots } from '../model/bots.js'
 
-let sendSocketList = []
-let allSocketList = []
-const allExpandServers = new Map()
-const expandingKeys = new Set()
-const restartingNames = new Set()
-let connectListenerBound = false
+export { isSupportedConnectionType }
+export let allSocketList = []
+export let sendSocketList = []
 
-function isSupportedConnectionType (type) {
-  return [1, 2, 3, 4].includes(normalizeConnectionType(type))
+const servers = new Map()
+const clients = new Map()
+let active = false
+let refreshTimer
+let pending = Promise.resolve()
+
+// 串行应用文件修改、账号上线和管理命令，避免同一端口重入以及已关闭的连接被异步创建回来。
+function enqueue (operation) {
+  const next = pending.then(operation)
+  pending = next.catch(error => logger.error('[ws-plugin] 更新连接失败', error.message))
+  return next
 }
 
-function isExpandableAllServer (data) {
-  return isAllUin(data.uin) && (data.type === 1 || data.type === 4)
-}
-
-function getOnlineAllowedUins (excludeUin) {
-  if (typeof Bot === 'undefined') return []
-  const raw = Array.isArray(Bot.uin) ? Bot.uin : [Bot.uin]
-  const seen = new Set()
-  const result = []
-  for (const id of raw) {
-    if (!id || id === 'stdin' || isExcludedUin(id, excludeUin)) continue
-    const key = String(id)
-    if (seen.has(key)) continue
-    seen.add(key)
-    result.push(id)
+function desiredClients () {
+  const result = new Map()
+  for (const server of servers.values()) {
+    if (!isSupportedConnectionType(server.type)) continue
+    const expand = !server.closed && isReverse(server.type) && (isAllUin(server.uin) || Array.isArray(server.uin))
+    if (!expand) {
+      result.set(JSON.stringify([server.name]), server)
+      continue
+    }
+    const ids = isAllUin(server.uin)
+      ? allowedBots('all', server.excludeUin).map(account => account.uin)
+      : server.uin
+    for (const uin of ids) {
+      const key = JSON.stringify([server.name, String(uin)])
+      result.set(key, { ...server, name: `${server.name}(${uin})`, uin, rawName: server.name })
+    }
   }
   return result
 }
 
-async function ensureExpandedAllClient (template, uin) {
-  const rawName = template.rawName || template.name
-  const uinStr = String(uin)
-  const childName = `${rawName}(${uinStr})`
-  const key = `${rawName}:${uinStr}`
-  if (!matchUin(template.uin, uin, template.excludeUin) || expandingKeys.has(key)) return
-  if (sendSocketList.some(c => c.other?.rawName === rawName && String(c.uin) === uinStr)) return
-  expandingKeys.add(key)
-  try {
-    const child = _.cloneDeep(template)
-    child.rawName = rawName
-    child.name = childName
-    child.uin = uin
-    child.closed = false
-    return await createWebSocket(child)
-  } finally {
-    expandingKeys.delete(key)
-  }
+function publish (desired) {
+  // 重建单个实例后保持 YAML 中的展示顺序，避免管理指令中的连接序号漂移。
+  allSocketList = Array.from(desired.keys(), key => clients.get(key).client)
+  sendSocketList = allSocketList.filter(client => !client.closed && client.type !== 3 &&
+    !(client.type === 1 && client.other.role === 'API'))
 }
 
-function bindConnectListener () {
-  if (connectListenerBound || typeof Bot?.on !== 'function') return
-  connectListenerBound = true
-  Bot.on('connect', async e => {
-    const selfId = e?.self_id ?? e?.uin ?? e?.bot?.uin
-    if (!selfId) return
-    for (const server of allExpandServers.values()) {
-      if (!matchUin(server.uin, selfId, server.excludeUin)) continue
-      try {
-        await ensureExpandedAllClient(server, selfId)
-      } catch (err) {
-        logger.error(`[ws-plugin] ${server.rawName || server.name} 为新上线账号 ${selfId} 补建连接失败`, err)
-      }
-    }
-  })
-}
+// 可以原地生效的设置。严格模式会影响握手、账号映射和在途请求，变更时仍要重建连接。
+const liveKeys = ['heartbeatInterval', 'messagePostFormat', 'messageRetentionDays', 'ignoreOnlyReplyAt', 'onlyReplyAt']
 
-const adapterName = {
-  qg_: {
-    name: 'QQGuild',
-    user_like: 'qg_%',
-    group_like: 'qg_%'
-  },
-  wx_: {
-    name: 'WeChat',
-    user_like: 'wx_%',
-    group_like: 'wx_%'
-  },
-  wxi: {
-    name: 'WeChat',
-    user_like: 'wxid_%',
-    group_like: '%@chatroom'
-  },
-  mv_: {
-    name: 'mysVilla',
-    user_like: 'mv_%',
-    group_like: 'mv_%'
-  },
-  ko_: {
-    name: 'KOOK',
-    user_like: 'ko_%',
-    group_like: 'ko_%'
-  },
-  tg_: {
-    name: 'Telegram',
-    user_like: 'tg_%',
-    group_like: 'tg_%'
-  },
-  dc_: {
-    name: 'Discord',
-    user_like: 'dc_%',
-    group_like: 'dc_%'
-  },
-  std: {
-    name: 'stdin',
-    user_like: 'std%',
-    group_like: 'std%'
-  }
-}
-
-async function createWebSocket (data) {
-  if (!isSupportedConnectionType(data.type)) {
-    const label = getUnsupportedConnectionLabel(data.type) ?? `不支持的连接类型：${data.type}`
-    logger.warn(`[ws-plugin] ${data.name} ${label}`)
-    return
-  }
-  data = { ...data, type: normalizeConnectionType(data.type) }
-  if (typeof data.close != 'undefined' && typeof data.closed == 'undefined') {
-    data.closed = data.close
-    delete data.close
-  }
-  data.rawName = data.rawName || data.name
-  if (Array.isArray(data.uin)) {
-    const clients = []
-    for (const uin of data.uin) {
-      const str = String(uin)
-      const i = _.cloneDeep(data)
-      i.name += `(${str.slice(0, 4) + '...' + str.slice(-2)})`
-      i.rawName = data.name
-      i.uin = uin
-      clients.push(await createWebSocket(i))
-    }
-    return clients
-  }
-  if (isExpandableAllServer(data)) {
-    const rawName = data.rawName || data.name
-    if (data.address == 'ws_address' || data.closed) {
-      allExpandServers.delete(rawName)
-      for (const i of allSocketList) {
-        if (i.other?.rawName === rawName) i.close()
-      }
-      sendSocketList = sendSocketList.filter(i => i.other?.rawName !== rawName)
-      allSocketList = allSocketList.filter(i => i.other?.rawName !== rawName)
-      setAllSocketList(new Client(data))
-      return []
-    }
-    allSocketList = allSocketList.filter(i => !(i.name === rawName && isAllUin(i.uin)))
-    sendSocketList = sendSocketList.filter(i => !(i.name === rawName && isAllUin(i.uin)))
-    for (const i of allSocketList) {
-      if (i.other?.rawName === rawName && !matchUin(data.uin, i.uin, data.excludeUin)) {
-        i.close()
-      }
-    }
-    allSocketList = allSocketList.filter(i => !(i.other?.rawName === rawName && !matchUin(data.uin, i.uin, data.excludeUin)))
-    sendSocketList = sendSocketList.filter(i => !(i.other?.rawName === rawName && !matchUin(data.uin, i.uin, data.excludeUin)))
-    const template = _.cloneDeep({ ...data, rawName })
-    allExpandServers.set(rawName, template)
-    bindConnectListener()
-    const uins = getOnlineAllowedUins(data.excludeUin)
-    if (uins.length === 0) {
-      logger.info(`[ws-plugin] ${rawName} 当前暂无可用在线 Bot，将在新 Bot 上线后自动建立独立连接`)
-      return []
-    }
-    const clients = []
-    for (const uin of uins) {
-      clients.push(await ensureExpandedAllClient(template, uin))
-    }
-    return clients
-  }
-  const client = new Client(data)
-  const getQQBotAdapter = (self_id) => ({
-    name: 'QQBot',
-    user_like: [
-      self_id + '%',
-      'qg_%'
-    ],
-    group_like: [
-      self_id + '%',
-      'qg_%'
-    ]
-  })
-  const isQQBotLikeId = (self_id) => {
-    if (!self_id) return false
-    return (/^(2854|3889|401)/.test(self_id) && self_id.length === 10) || (!Version.isTrss && self_id.startsWith('1020') && self_id.length === 9)
-  }
-
-  if (isAllUin(client.uin)) {
-    // all 模式服务多适配器，不写入 'all' 到数据库，仅把非数字兜底 self_id 转为整数
-    if (typeof client.self_id === 'string') {
-      client.self_id = await getUserId({ user_id: client.self_id })
-    }
-  } else {
-    const botAdapterId = Bot?.[client.uin]?.adapter?.id || Bot?.[client.self_id]?.adapter?.id
-
-    if (typeof client.self_id === 'string') {
-      client.self_id = await getUserId({ user_id: client.self_id })
-      client.adapter = adapterName[client.uin?.substring?.(0, 3)]
-      const self_id = String(client.self_id)
-      if (!client.adapter && (botAdapterId === 'QQBot' || isQQBotLikeId(self_id))) {
-        client.adapter = getQQBotAdapter(self_id)
-      }
-    } else {
-      const self_id = String(client.self_id)
-      if (botAdapterId === 'QQBot' || isQQBotLikeId(self_id)) {
-        client.adapter = getQQBotAdapter(self_id)
-      }
-    }
-  }
-  setAllSocketList(client)
-  if (data.address == 'ws_address') return
-  if (data.closed) return
-  sendSocketList = sendSocketList.filter(i => i.name != data.name)
-  switch (data.type) {
-    case 1:
-      if (!await checkVersion(data)) return
-      client.createWs()
-      sendSocketList.push(client)
-      break
-    case 2:
-      if (!await checkVersion(data)) return
-      client.createServer()
-      sendSocketList.push(client)
-      break
-    case 3:
-      if (!await checkVersion(data)) return
-      client.createHttp()
-      break
-    case 4:
-      if (!await checkVersion(data)) return
-      client.createHttpPost()
-      sendSocketList.push(client)
-      break
-    default:
-  }
-  return client
-}
-
-async function waitForConnection (client) {
-  if (!client?.ws) throw new Error('无法启动连接，请检查地址和 Bot 账号')
-  if (client.status === 1) return
-  const signal = AbortSignal.timeout(15000)
-  try {
-    if (client.server) await once(client.server, 'listening', { signal })
-    else if (Number(client.type) === 1) await once(client.ws, 'open', { signal })
-  } catch (error) {
-    if (error.name === 'AbortError') throw new Error('等待连接启动超时')
-    throw error
-  }
-}
-
-async function restartWebSocket (client) {
-  if (restartingNames.has(client.name)) throw new Error('连接正在重建')
-  restartingNames.add(client.name)
-  let replacement
-  try {
-    await client.close()
-    replacement = await createWebSocket({
-      ...client.other,
-      name: client.name,
-      address: client.address,
-      type: client.type,
-      reconnectInterval: client.reconnectInterval,
-      maxReconnectAttempts: client.maxReconnectAttempts,
-      uin: client.uin,
-      accessToken: client.accessToken,
-      accessKey: client.accessKey
-    })
-    await waitForConnection(replacement)
-    return replacement
-  } catch (error) {
-    if (replacement) {
-      await replacement.close()
-      sendSocketList = sendSocketList.filter(connection => connection !== replacement)
-    }
-    throw error
-  } finally {
-    restartingNames.delete(client.name)
-  }
-}
-
-function setAllSocketList (data) {
-  allSocketList = allSocketList.filter(i => i.name != data.name)
-  allSocketList.push(data)
-}
-
-async function checkVersion (data) {
-  if (Version.isTrss) {
-    if (!data.uin) {
-      logger.warn(`[ws-plugin] ${data.name} 缺少配置项uin 请删除连接后重新#ws添加连接`)
-      return false
-    }
-  } else if (Bot.uin == '88888') {
-    if (!data.uin) {
-      logger.warn(`[ws-plugin] ${data.name} 缺少配置项uin 请删除连接后重新#ws添加连接`)
-      return false
-    }
-  }
+function applySettings (current, next) {
+  if (!next) return false
+  if (isDeepStrictEqual(current.options, next)) return true
+  const settings = Object.fromEntries(liveKeys.map(key => [key, next[key]]))
+  if (!isDeepStrictEqual({ ...current.options, ...settings }, next)) return false
+  current.client.updateSettings(settings)
+  current.options = next
   return true
 }
 
-async function modifyWebSocket (target) {
-  // if (Version.isTrss) return
-  switch (target.type) {
-    case 'add':
-    case 'open':
-      await createWebSocket(target.data)
-      break
-    case 'del':
-    case 'close': {
-      const targetName = target.data.rawName || target.data.name
-      const isTarget = i => i.name == targetName || i.other?.rawName == targetName
-      allExpandServers.delete(targetName)
-      for (const i of allSocketList) {
-        if (isTarget(i)) {
-          i.close()
-        }
-      }
-      sendSocketList = sendSocketList.filter(i => !isTarget(i))
-      if (target.type === 'del') {
-        allSocketList = allSocketList.filter(i => !isTarget(i))
-      }
-      break
+async function reconcile ({ restart, refresh = false } = {}) {
+  const desired = desiredClients()
+  const closing = []
+  for (const [key, previous] of clients) {
+    const { client } = previous
+    if (client !== restart && applySettings(previous, desired.get(key))) {
+      if (!refresh || client.closed || client.type === 3 || await client.refreshAccounts()) continue
     }
-    default:
+    clients.delete(key)
+    closing.push(previous.client.close())
   }
+  await Promise.all(closing)
+  const started = []
+  for (const [key, options] of desired) {
+    if (clients.has(key)) continue
+    const client = new Client(options)
+    clients.set(key, { options, client })
+    try {
+      await client.start()
+      started.push(client)
+    } catch (error) {
+      client.startError = error
+      logger.error(`[ws-plugin] ${client.name} 启动失败：${error.code ?? error.name}`)
+    }
+  }
+  publish(desired)
+  return started
 }
 
-function clearWebSocket () {
-  allExpandServers.clear()
-  for (const i of allSocketList) {
-    i.close()
-  }
-  sendSocketList = []
+function updateServers (settings) {
+  // 比较生效值，切换全局模式只重建真正切换协议的连接，既有握手和在途请求不能混用两套 ID。
+  const next = settings.servers.map(server => normalizeServer(server, undefined, settings))
+  servers.clear()
+  for (const server of next) servers.set(server.name, server)
 }
 
-async function initWebSocket () {
-  bindConnectListener()
-  // if (Version.isTrss) return
-  for (const i of Config.servers) {
-    await createWebSocket(i)
-  }
+function configChanged (name, next) {
+  if (name !== 'ws-config') return
+  enqueue(async () => {
+    if (!active) return
+    updateServers(next)
+    await reconcile()
+  })
 }
 
-export {
-  initWebSocket,
-  clearWebSocket,
-  modifyWebSocket,
-  allSocketList,
-  sendSocketList,
-  createWebSocket,
-  waitForConnection,
-  restartWebSocket,
-  isSupportedConnectionType
+export function refreshBots () {
+  return enqueue(() => active && reconcile({ refresh: true }))
+}
+
+export function initWebSocket () {
+  return enqueue(async () => {
+    if (!active) {
+      active = true
+      Config.on('change', configChanged)
+      Bot.on('connect', refreshBots)
+      Bot.on('disconnect', refreshBots)
+      // 部分 TRSS 适配器只从 Bot.uin 删除账号，不发送 disconnect。
+      refreshTimer = setInterval(refreshBots, 15000)
+      refreshTimer.unref()
+    }
+    updateServers(Config.getDefOrConfig('ws-config'))
+    await reconcile({ refresh: true })
+  })
+}
+
+function clientsFor (name) {
+  return allSocketList.filter(client => client.other.rawName === name)
+}
+
+export function createWebSocket (data) {
+  return enqueue(async () => {
+    const server = normalizeServer(data, undefined, Config.getDefOrConfig('ws-config'))
+    servers.set(server.name, server)
+    await reconcile()
+    const result = clientsFor(server.name)
+    if (isReverse(server.type) && (Array.isArray(server.uin) || isAllUin(server.uin))) return result
+    return result[0]
+  })
+}
+
+export function modifyWebSocket ({ type, data }) {
+  if (type === 'add' || type === 'open') return createWebSocket({ ...data, closed: type === 'open' ? false : data.closed })
+  return enqueue(async () => {
+    const name = data.rawName ?? data.name
+    if (type === 'del') servers.delete(name)
+    if (type === 'close' && servers.has(name)) servers.set(name, { ...servers.get(name), closed: true })
+    await reconcile()
+  })
+}
+
+export async function waitForConnection (client) {
+  if (!client) throw new Error('无法启动连接，请检查地址和 Bot 账号')
+  await client.ready()
+}
+
+export async function restartWebSocket (client) {
+  const replacement = await enqueue(async () => {
+    const current = [...clients].find(([, record]) => record.client === client)
+    if (!current || client.closed) throw new Error('连接已被关闭或替换')
+    await reconcile({ restart: client })
+    return clients.get(current[0])?.client
+  })
+  await waitForConnection(replacement)
+  return replacement
+}
+
+export function clearWebSocket () {
+  return enqueue(async () => {
+    if (active) {
+      active = false
+      clearInterval(refreshTimer)
+      Config.off('change', configChanged)
+      Bot.off('connect', refreshBots)
+      Bot.off('disconnect', refreshBots)
+    }
+    servers.clear()
+    await reconcile()
+  })
 }

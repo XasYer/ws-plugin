@@ -1,3 +1,5 @@
+import { wireJson } from './ids.js'
+
 const escapeCharacters = {
   '&': '&amp;',
   '[': '&#91;',
@@ -60,10 +62,11 @@ function MsgToCQ (msg) {
   let cq = ''
   for (const item of msg) {
     if (item.type === 'text') {
-      cq += escapeCQ(item.data.text)
+      cq += escapeCQ(item.data?.text ?? '')
     } else {
-      const params = Object.entries(item.data)
-        .map(([key, value]) => `${key}=${escapeCQ(value, true)}`)
+      const params = Object.entries(item.data ?? {})
+        .filter(([, value]) => value != null)
+        .map(([key, value]) => `${key}=${escapeCQ(typeof value === 'object' ? wireJson(value) : value, true)}`)
       cq += `[CQ:${item.type}${params.length ? `,${params.join(',')}` : ''}]`
     }
   }

@@ -1,46 +1,27 @@
-import { resolveAllBotId } from '../tool.js'
-import { getUserId } from '../DataBase.js'
-import { ApiError, unsupportedAction } from './error.js'
+import { ApiError, invalidParams, invoke, requireFields } from './error.js'
+import { callOneBot } from './onebot.js'
 
-export function createAccountApi (state) {
-  const { bot, uin, isAll, excludeUin } = state
-  return {
-    get_login_info: async params => {
-      const loginUin = isAll ? resolveAllBotId(excludeUin) : uin
-      const loginBot = Bot[loginUin] || bot
-      state.responseData = {
-        user_id: loginUin ? await getUserId({ user_id: loginUin }) : 0,
-        nickname: loginBot.nickname
-      }
-    },
-    // 设置登录号资料
-    set_qq_profile: async params => {
-      // company公司 email邮箱 college学校 在icqq文档中没找到
-      if (params.nickname) {
-        await bot.setNickname?.(params.nickname)
-      }
-      if (params.personal_note) {
-        await bot.setDescription?.(params.personal_note)
-      }
-    },
-    // 获取企点账号信息
-    // TODO qidian_get_account_info
-    // 获取在线机型
-    // TODO _get_model_show
-    // 设置在线机型
-    _set_model_show: async params => {
-      throw new ApiError('当前适配器不支持设置在线机型', unsupportedAction)
-    },
-    // 获取当前账号在线客户端列表
-    get_online_clients: async params => {
-      throw new ApiError('当前适配器不支持获取在线客户端列表', unsupportedAction)
-    },
+export const accountApi = {
+  async get_login_info ({ bot, uin, values }) {
+    return { user_id: await values.user(uin), nickname: values.string(bot.nickname ?? bot.info?.nickname ?? String(uin)) }
+  },
 
-    // --------------------------------------------------------
-    // 好友信息
-    // --------------------------------------------------------
+  async set_qq_profile ({ bot }, params) {
+    if (params.nickname == null && params.personal_note == null) throw new ApiError('缺少昵称或签名', invalidParams)
+    if (typeof bot.setProfile === 'function') {
+      await invoke(bot, 'setProfile', { nickname: params.nickname, personal_note: params.personal_note })
+      return
+    }
+    if (params.nickname != null) await invoke(bot, 'setNickname', params.nickname)
+    if (params.personal_note != null) await invoke(bot, 'setDescription', params.personal_note)
+  },
 
-    // 获取陌生人信息
-
+  async _set_model_show ({ bot }, params) {
+    requireFields(params, 'model', 'model_show')
+    await callOneBot(bot, '_set_model_show', { model: params.model, model_show: params.model_show })
+  },
+  async get_online_clients ({ bot }, { no_cache = false }) {
+    if (!no_cache && Array.isArray(bot.clients)) return { clients: bot.clients }
+    return callOneBot(bot, 'get_online_clients', { no_cache })
   }
 }

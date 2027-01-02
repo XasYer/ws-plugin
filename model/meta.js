@@ -1,41 +1,13 @@
-import { Config } from '../components/index.js'
-/**
- * 生命周期
- * @param {*} socket 
- */
-function lifecycle(uin) {
-    return JSON.stringify({
-        meta_event_type: 'lifecycle',
-        post_type: 'meta_event',
-        self_id: uin,
-        sub_type: 'connect',
-        time: Date.parse(new Date()) / 1000
-    })
+import { wireJson } from './ids.js'
+
+function meta (self_id, meta_event_type, data) {
+  return wireJson({ time: Math.floor(Date.now() / 1000), self_id, post_type: 'meta_event', meta_event_type, ...data })
 }
 
-/**
- * 心跳
- * @param {*} socket 
- */
-function heartbeat(uin) {
-    const status = {
-        app_good: true,
-        online: true,
-        good: true,
-        // 不想统计了,有问题再说
-        stat: {}
-    }
-    return JSON.stringify({
-        time: Date.parse(new Date()) / 1000,
-        self_id: uin,
-        post_type: 'meta_event',
-        meta_event_type: 'heartbeat',
-        status,
-        interval: Config.heartbeatInterval * 1000
-    })
+export function lifecycle (selfId, subType = 'connect') {
+  return meta(selfId, 'lifecycle', { sub_type: subType })
 }
 
-export {
-    lifecycle,
-    heartbeat
+export function heartbeat (selfId, interval, status) {
+  return meta(selfId, 'heartbeat', { status, interval })
 }

@@ -1,31 +1,34 @@
-#以数组内开头的消息不上传
-noMsgStart:
-  - "示例1"
+# 消息开头匹配任一字符串时不上报，例如 ["#内部指令"]
+noMsgStart: []
 
-#包含了数组内的消息不上传
-noMsgInclude:
-  - 示例1
+# 任意文本段包含指定字符串时不上报
+noMsgInclude: []
 
-# 通知哪个主人 
+# 通知第几个主人，0 表示全部
 howToMaster: 1
 
-#断开连接时否通知主人
+# 断开连接时是否通知主人
 disconnectToMaster: false
 
-#重新连接成功时是否通知主人
+# 重新连接成功时是否通知主人
 reconnectToMaster: false
 
-#首次连接时是否通知主人成功还是失败
+# 首次连接时是否通知主人成功还是失败
 firstconnectToMaster: false
 
-#黑名单群
-noGroup:
-  - 123456
+# 群号使用云崽原始 ID。全局和单条连接的过滤条件同时生效，黑名单优先
+noGroup: []
 
-#白名单群
+# 仅上报这些群，空数组表示不限制
 yesGroup: []
 
-#被禁言或者全体禁言时候拦截消息不再上报
+# 忽略当前 Bot 自己发送的消息，减少自回复循环
+ignoreSelf: false
+
+# 仅上报走到云崽低优先级规则的消息。开启后受宿主的事件过滤和插件优先级影响
+reportUnhandledOnly: false
+
+# 被禁言或全体禁言时停止上报
 muteStop: false
 
 # 拦截临时会话消息上报
@@ -37,5 +40,5 @@ renderScale: 100
 # 文字转图片是否展示ID 0:不展示 1:仅ID 2:提示+ID
 toImgID: 0
 
-# 转图片是否不包含标题 0:包含 1:不包含(标题+图混合)
+# 转图片时隐藏发送者昵称，0 显示，1 隐藏
 toImgNoTitle: 0

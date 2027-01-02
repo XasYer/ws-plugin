@@ -1,18 +1,19 @@
 import plugin from '../../../lib/plugins/plugin.js'
-import { htmlCache, toImg } from '../model/index.js'
+import { htmlCache, toImg } from '../model/render/chat.js'
 import { findUserId } from '../model/db/index.js'
 
-const getMsgReg = new RegExp('^#ws查看\s*([0-9]+)$')
+const viewCommand = /^#ws查看\s*(\d+)$/
+
 export class HandlerTools extends plugin {
-  constructor() {
+  constructor () {
     super({
-      name: '[ws-plugin] tool',
-      dsc: '[ws-plugin] tool',
+      name: '[ws-plugin] 转图片',
+      event: 'message',
       priority: 1,
       namespace: 'ws-plugin-tool',
       rule: [
-        { reg: '#ws转图片.*', fnc: 'wsToImg' },
-        { reg: getMsgReg, fnc: 'getMsg' }
+        { reg: /^#ws转图片/, fnc: 'wsToImg' },
+        { reg: viewCommand, fnc: 'getMsg' }
       ],
       handler: [
         { key: 'ws.tool.toImg', fn: 'wsToolToImg' },
@@ -21,61 +22,40 @@ export class HandlerTools extends plugin {
     })
   }
 
-  /**
-   * ws文字转图片
-   * @param e
-   * @param data
-   * @returns {Promise<*|*[]>}
-   */
-  async wsToolToImg(e, data) {
+  wsToolToImg (event, data) {
     if (!data) return false
-    const cfg = data.cfg || { retType: e?.retType || 'default' }
-    data = data.wsdata || data.wsData || data
-    return await toImg(data, e, cfg)
+    const cfg = data.cfg ?? { retType: event?.retType ?? 'default' }
+    return toImg(data.wsdata ?? data.wsData ?? data, event, cfg)
   }
 
-  async wsFindUserId(where, order) {
-    return await findUserId(where, order)
+  wsFindUserId (where, order) { return findUserId(where, order) }
+
+  async wsToImg (event) {
+    if (event.user_id == null) return false
+    const message = []
+    for (const item of event.message ?? []) {
+      if (item.type === 'text') {
+        const text = (item.text ?? item.data?.text ?? '').replace(/^#ws转图片\s*/, '')
+        if (text) message.push(text)
+      } else if (item.type === 'image') message.push(item)
+    }
+    if (!message.length) {
+      await event.reply('请附上需要转换的文字或图片')
+      return true
+    }
+    const handler = event.runtime?.handler
+    const cfg = { retType: 'base64', saveId: Date.now(), allowLocal: false }
+    const rendered = handler?.has?.('ws.tool.toImg')
+      ? await handler.call('ws.tool.toImg', event, { wsData: message, cfg })
+      : await toImg(message, event, cfg)
+    await event.reply(rendered || '转换图片失败', true, { at: true })
+    return true
   }
 
-  /**
-   * ws文字/图片转图片
-   * @param e
-   * @returns {Promise<*|boolean>}
-   */
-  async wsToImg(e) {
-    if (!e.user_id) {
-      return false
-    }
-    let message = this.e.message || []
-    if (!message || message.length === 0) {
-      return false
-    }
-    message = message.filter(item => { return item?.type === 'text' || item?.type === 'image' || false }).map(item => { return item?.text ? item?.text?.replace(/#ws转图片/, '') : item })
-    if (message.length === 0) {
-      this.e.reply('没有要转换的文字哦~')
-      return false
-    }
-    let handler = this.e.runtime?.handler || {}
-    // 如果有注册的ws.tool.toImg，调用
-    if (handler.has('ws.tool.toImg')) {
-      const data = { wsData: message, cfg: { retType: 'base64', saveId: new Date().getTime() } }
-      const ret = await handler.call('ws.tool.toImg', this.e, data)
-      return this.e.reply(ret, true, { at: true })
-    }
-  }
-
-  /**
-   * 查看消息
-   * @param e
-   * @returns {Promise<boolean>}
-   */
-  async getMsg(e) {
-    const id = getMsgReg.exec(e.msg)
-    const msg = htmlCache[id[1]]
-    if (msg) {
-      e.reply(msg)
-    }
+  async getMsg (event) {
+    const [, id] = viewCommand.exec(event.msg)
+    const message = htmlCache.get(event, id)
+    await event.reply(message ?? '当前会话没有此编号的消息，或消息已过期')
     return true
   }
 }
