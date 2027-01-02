@@ -75,7 +75,7 @@ export function toast (text) {
   toastTimer = setTimeout(() => { $('toast').hidden = true }, 2200)
 }
 
-export async function copy (text, source) {
+export async function copy (text, source, onUnavailable) {
   try {
     await navigator.clipboard.writeText(text)
     if (source && $('dialog').open) {
@@ -88,6 +88,7 @@ export async function copy (text, source) {
       }, 1400)
     } else toast('已复制到剪贴板')
   } catch {
+    if (onUnavailable) return onUnavailable()
     if ($('dialog').open) $('detail').prepend(element('p', '', '剪贴板不可用，请手动选中内容复制。'))
     else toast('剪贴板不可用，请手动复制')
   }

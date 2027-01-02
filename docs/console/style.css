@@ -232,14 +232,34 @@ dialog::backdrop,#shade { background:#0f193967; backdrop-filter:blur(3px) }
 dialog.wide { width:min(1000px,94vw) }
 dialog.confirm { width:min(460px,92vw) }
 dialog.connect-dialog { width:min(480px,94vw) }
+dialog.connect-dialog.setup { width:min(560px,94vw) }
 .connect-dialog .segmented { margin:0 0 16px; padding:4px }
 .connect-dialog .segmented button { flex:1; height:34px; font-size:13px; padding:0 6px }
 .connect-dialog .segmented .icon { width:16px }
+.connect-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:14px }
+.connect-fields p,.connect-fields .full { grid-column:1/-1 }
+.connect-fields .full { margin-top:0 }
+#detail .connect-fields p { margin-bottom:0 }
 .connect-field { display:flex; flex-direction:column; gap:5px; margin-top:12px; font-size:13px; font-weight:550 }
 .connect-field input { font:14px/1.6 var(--mono); background:var(--subtle) }
 .connect-dialog a { color:var(--blue); font-size:inherit; text-underline-offset:3px }
 .connect-dialog #dialog-actions a { margin-right:auto; align-self:center; font-size:13px; text-decoration:none }
 .connect-dialog .privacy { margin-top:12px; font-size:12px }
+.server-config { margin-top:16px }
+.config-block { border:1px solid var(--line); border-radius:9px; background:var(--subtle) }
+.config-invalid { display:grid; place-items:center; padding:12px; min-height:184px; text-align:center; color:var(--secondary); font-size:13px }
+.reverse .config-invalid { min-height:204px }
+.config-feedback:not(:empty) { padding:7px 12px; font-size:12px; color:var(--red); background:var(--red-bg) }
+.config-bar { display:flex; align-items:center; flex-wrap:wrap; gap:6px 14px; padding:6px 13px; border-bottom:1px solid var(--line); font-size:13px }
+.config-bar strong { margin-right:auto; font-weight:600 }
+.config-bar button { min-height:28px }
+.config-bar .link { min-width:84px }
+.config-format,.config-reveal,.config-hint { font-size:12px }
+.config-format { display:flex; align-items:center; gap:5px; color:var(--secondary); cursor:pointer; min-height:28px }
+.config-format input { margin:0; accent-color:var(--blue) }
+.config-hint { margin-top:8px }
+#detail .config-block pre { margin:0; padding:10px 12px; border:0; font-size:13px; line-height:1.55; user-select:all }
+#detail .config-block pre.masked { user-select:none }
 .connect-issue:not(:empty) { margin-top:12px; background:var(--red-bg); color:var(--red); font-size:13px; padding:8px 12px; border-radius:7px }
 .pair-code { text-align:center; user-select:all; font-size:clamp(14px,4vw,19px); color:var(--blue); font-weight:600 }
 #detail { padding:20px; font-size:14px; line-height:1.7; overflow-wrap:anywhere }
@@ -322,6 +342,11 @@ dialog.connect-dialog { width:min(480px,94vw) }
   .row .elapsed { justify-self:end }
 }
 @media(max-width:460px) {
+  .connect-fields { grid-template-columns:minmax(0,1fr) }
+  .config-bar { column-gap:8px; padding:5px 9px }
+  .config-bar strong { display:none }
+  .config-format { margin-right:auto }
+  #detail .config-block pre { font-size:12px; padding:9px 6px }
   #service { font-size:0; gap:0 }
   .connect-dialog #detail { padding:14px }
   .connect-dialog #dialog-actions { padding:12px 14px }

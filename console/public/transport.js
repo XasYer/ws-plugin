@@ -1,18 +1,29 @@
 const loopback = ['127.0.0.1', 'localhost', '[::1]']
 
-function endpoint ({ mode, port, code, address, selfId, token }) {
-  if (mode === 'local') return { url: 'ws://' + location.host + '/console' }
-  if (mode === 'pair') {
-    if (!/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) throw new Error('请填写有效的本机端口')
-    if (!/^[A-Za-z0-9_-]{24}$/.test(code)) throw new Error('请从本机调试台复制完整的配对码')
-    return { url: 'ws://127.0.0.1:' + port + '/console', protocol: 'ws-console.' + code }
-  }
+export function localPort (value) {
+  if (!/^\d{1,5}$/.test(value) || Number(value) < 1 || Number(value) > 65535) throw new Error('请填写有效的本机端口')
+  return Number(value)
+}
+
+export function directUrl (address) {
   let url
   try { url = new URL(address) } catch { throw new Error('请填写完整的 ws:// 或 wss:// 地址') }
   if (url.protocol !== 'wss:' && !(url.protocol === 'ws:' && loopback.includes(url.hostname))) {
     throw new Error('本机地址可用 ws://，远程地址请使用 wss://')
   }
   if (url.username || url.password || url.search || url.hash) throw new Error('地址不能包含凭据、查询参数或片段，请单独填写令牌和账号')
+  if (url.port === '0') throw new Error('请填写 1 到 65535 之间的端口')
+  return url
+}
+
+function endpoint ({ mode, port, code, address, selfId, token }) {
+  if (mode === 'local') return { url: 'ws://' + location.host + '/console' }
+  if (mode === 'pair') {
+    const servicePort = localPort(port)
+    if (!/^[A-Za-z0-9_-]{24}$/.test(code)) throw new Error('请从本机调试台复制完整的配对码')
+    return { url: 'ws://127.0.0.1:' + servicePort + '/console', protocol: 'ws-console.' + code }
+  }
+  const url = directUrl(address)
   if (token) url.searchParams.set('access_token', token)
   if (selfId) url.searchParams.set('self_id', selfId)
   const role = /\/event\/?$/.test(url.pathname) ? 'Event' : /\/api\/?$/.test(url.pathname) ? 'API' : 'Universal'
