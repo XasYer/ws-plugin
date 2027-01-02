@@ -1,0 +1,1 @@
+import{bt as e,n,ot as t,st as r}from"./chunks/framework.BKRj4r5G.js";var i=JSON.parse(`{"title":"常见问题","description":"","frontmatter":{},"headers":[],"relativePath":"guide/faq.md","filePath":"guide/faq.md"}`),a=n({name:`guide/faq.md`},[[`render`,function(n,i,a,o,s,c){return e(),t(`div`,null,[...i[0]||=[r("",18)]])}]]);export{i as __pageData,a as default};

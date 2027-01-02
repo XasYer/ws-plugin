@@ -1,0 +1,88 @@
+# ws-plugin · OneBot v11 连接配置
+# 编辑 config/config/ws-config.yaml，保存后自动生效。使用空格缩进。
+
+# ── 1. 全局默认值 ──────────────────────────────────────
+# 下方六项都能写到任意连接中，和 address 同级。省略的项继承这里的值。
+# 例如只想让某条连接关闭心跳，在它的 address 下一行写 heartbeatInterval: 0。
+
+# 上报内容
+strictMode: true          # true 严格按 v11 转换其他类型的ID为Number，false 保留平台原值
+messagePostFormat: 2      # 1 或 string 为 CQ 码字符串，2 或 array 为消息段数组
+heartbeatInterval: 5      # OneBot 心跳间隔（秒），0 关闭。仅对上报事件的连接有效
+
+# 消息 ID 映射不存聊天正文，按需读取，不逐条常驻内存。
+# 实测每条约占 170～460 字节磁盘（含索引），10 万条约 17～46 MB。长 ID 或多段回执可能更大。
+messageRetentionDays: 7   # 消息 ID 映射保留天数，0 永久。共用 Bot 时按最长需求清理
+
+# 消息触发条件（依次判断）
+ignoreOnlyReplyAt: false  # true 跳过云崽的群聊「仅艾特」限制
+onlyReplyAt:
+  enable: false           # true 时仅上报 @Bot 或命中以下前缀的消息
+  prefix: []              # 例如 ["助手", "/"]，命中后去掉前缀。[] 表示仅允许 @Bot
+
+# ── 2. 连接列表 ────────────────────────────────────────
+# 按方向选一项，修改地址、账号和令牌，再将 closed 改为 false。name 必须唯一。
+# uin 可填 "123456789"、["123456789", "987654321"] 或 all（不含 stdin）。
+# 多 Bot 时反向连接每个账号各建一条，正向共用端口，调用时用 X-Self-ID 指定账号。
+servers:
+  # ① 反向 WS  |  云崽 → 应用的 WebSocket 地址，双向收发
+  - name: reverse-ws
+    type: 1
+    closed: true
+    address: "ws://127.0.0.1:8080/onebot/v11/ws"
+    uin: all
+    excludeUin: []        # 仅 uin 为 all 时有效，例如 ["123456789"]
+    accessToken: ""       # 留空不鉴权，建议填写与对端一致的令牌
+    accessKey: Token      # Authorization 前缀，也可用 Bearer
+    role: Universal       # Universal 双向，API 只接收调用，Event 只上报事件
+    reconnectInterval: 5  # 断线重连间隔（秒）
+    maxReconnectAttempts: 0  # 0 表示无限重试
+    pingInterval: 0       # WS 探活间隔（秒），0 关闭，与 OneBot 心跳独立
+
+    # 只改变本连接时，取消需要的行前的注释。其余三种连接也可这样写。
+    # strictMode: false
+    # messagePostFormat: string
+    # heartbeatInterval: 15
+    # messageRetentionDays: 7  # 每天新增 1 万条映射，保留 7 天约占 12～32 MB 磁盘
+    # ignoreOnlyReplyAt: true
+    # onlyReplyAt:
+    #   enable: true
+    #   prefix: ["助手", "/"]
+
+    # 其他可选过滤项，群号使用平台原值
+    # yesGroup: ["123456"]  # 只上报这些群
+    # noGroup: ["654321"]   # 排除这些群
+    # ignoreSelf: true      # 忽略 Bot 自己的消息
+
+  # ② 正向 WS  |  应用 → 云崽监听的 WebSocket 端口，双向收发
+  - name: forward-ws
+    type: 2
+    closed: true
+    address: "127.0.0.1:6700"
+    uin: "123456789"
+    accessToken: ""
+    # maxPayload: 52428800       # 接收上限（字节），默认 50 MiB
+    # maxBufferedBytes: 8388608  # 发送积压上限（字节），默认 8 MiB
+
+  # ③ 正向 HTTP  |  应用 → 云崽监听的 HTTP 端口，只调用 API
+  - name: forward-http
+    type: 3
+    closed: true
+    address: "127.0.0.1:5700"
+    uin: "123456789"
+    accessToken: ""
+    allowedActions: [get_status, get_login_info]  # 仅开放列出的 API，省略或 [] 为不限制
+    # maxHeaderSize: 8192     # 请求头上限（字节），也适用于正向 WS
+    # rateLimitInterval: 500  # 限速调用间隔（毫秒）
+
+  # ④ 反向 HTTP  |  云崽 → 应用的 HTTP 地址，POST 上报事件
+  - name: reverse-http
+    type: 4
+    closed: true
+    address: "http://127.0.0.1:5701/onebot/event"
+    uin: "123456789"
+    secret: ""             # 非空时通过 X-Signature 签名
+    reportMeta: false      # true 同时上报启用、停用和心跳事件
+    quickOperation: false  # 允许对端在响应中回复、禁言或审批，仅对可信应用开启
+    # requestTimeout: 15   # 上报或 WS 握手超时（秒）
+    # maxPending: 128      # 每条连接的 HTTP 上报或异步调用队列上限

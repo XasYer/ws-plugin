@@ -1,0 +1,1 @@
+import{bt as e,n,ot as t,st as r}from"./chunks/framework.BKRj4r5G.js";var i=JSON.parse(`{"title":"命令速查","description":"","frontmatter":{},"headers":[],"relativePath":"guide/commands.md","filePath":"guide/commands.md"}`),a=n({name:`guide/commands.md`},[[`render`,function(n,i,a,o,s,c){return e(),t(`div`,null,[...i[0]||=[r("",7)]])}]]);export{i as __pageData,a as default};

@@ -1,0 +1,1 @@
+import{bt as e,n,ot as t,st as r}from"./chunks/framework.BKRj4r5G.js";var i=JSON.parse(`{"title":"快速开始","description":"","frontmatter":{},"headers":[],"relativePath":"guide/start.md","filePath":"guide/start.md"}`),a=n({name:`guide/start.md`},[[`render`,function(n,i,a,o,s,c){return e(),t(`div`,null,[...i[0]||=[r("",26)]])}]]);export{i as __pageData,a as default};

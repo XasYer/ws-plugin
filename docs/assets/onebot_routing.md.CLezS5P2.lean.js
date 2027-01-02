@@ -1,0 +1,1 @@
+import{bt as e,n,ot as t,st as r}from"./chunks/framework.BKRj4r5G.js";var i=JSON.parse(`{"title":"多 Bot 路由与 ID","description":"","frontmatter":{},"headers":[],"relativePath":"onebot/routing.md","filePath":"onebot/routing.md"}`),a=n({name:`onebot/routing.md`},[[`render`,function(n,i,a,o,s,c){return e(),t(`div`,null,[...i[0]||=[r("",13)]])}]]);export{i as __pageData,a as default};

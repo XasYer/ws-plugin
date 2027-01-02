@@ -1,0 +1,1 @@
+import{bt as e,n,ot as t,st as r}from"./chunks/framework.BKRj4r5G.js";var i=JSON.parse(`{"title":"适配器差异","description":"","frontmatter":{},"headers":[],"relativePath":"onebot/adapters.md","filePath":"onebot/adapters.md"}`),a=n({name:`onebot/adapters.md`},[[`render`,function(n,i,a,o,s,c){return e(),t(`div`,null,[...i[0]||=[r("",2)]])}]]);export{i as __pageData,a as default};

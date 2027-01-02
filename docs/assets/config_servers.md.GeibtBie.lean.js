@@ -1,0 +1,1 @@
+import{bt as e,n,ot as t,st as r}from"./chunks/framework.BKRj4r5G.js";var i=JSON.parse(`{"title":"连接参数与示例","description":"","frontmatter":{},"headers":[],"relativePath":"config/servers.md","filePath":"config/servers.md"}`),a=n({name:`config/servers.md`},[[`render`,function(n,i,a,o,s,c){return e(),t(`div`,null,[...i[0]||=[r("",9)]])}]]);export{i as __pageData,a as default};

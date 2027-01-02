@@ -1,0 +1,9 @@
+node_modules/
+site/.vitepress/cache/
+site/.vitepress/dist/
+.vite/
+*.log
+.DS_Store
+.env*
+*.test.*
+test/

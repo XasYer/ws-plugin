@@ -1,0 +1,20 @@
+{
+  "name": "ws-plugin-docs",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "ws-plugin 中文文档与 OneBot v11 接入示例",
+  "engines": {
+    "node": "^22.12.0 || >=24.0.0"
+  },
+  "scripts": {
+    "dev": "vitepress dev site",
+    "build": "vitepress build site",
+    "preview": "vitepress preview site"
+  },
+  "devDependencies": {
+    "vite": "8.4.6",
+    "vitepress": "2.0.0-alpha.21",
+    "vue": "3.5.49"
+  }
+}
