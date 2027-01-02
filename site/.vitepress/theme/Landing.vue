@@ -4,8 +4,9 @@ import { withBase } from 'vitepress'
 import Snippet from './Snippet.vue'
 import { buildConfig, connections } from './connections.js'
 
-const active = ref(connections[0])
-const snippet = computed(() => buildConfig(active.value))
+const examples = connections.map(item => ({ ...item, snippet: buildConfig(item) }))
+const sampleYamls = examples.map(item => item.snippet.yaml)
+const active = ref(examples[0])
 const builderLink = computed(() => withBase('/guide/connections.html') + '?type=' + active.value.type)
 const guides = [
   { title: '多 Bot 路由', detail: '在一个端口上区分账号和会话', link: '/onebot/routing.html', path: 'M4 4h5v5H4zM15 4h5v5h-5zM9.5 15h5v5h-5zM6.5 9v3h11V9M12 12v3' },
@@ -48,7 +49,7 @@ const guides = [
       </div>
       <div class="play-grid">
         <div class="protocols" role="group" aria-label="切换连接方式">
-          <button v-for="item in connections" :key="item.type" type="button"
+          <button v-for="item in examples" :key="item.type" type="button"
             :aria-pressed="active.type === item.type" @click="active = item">
             <span class="direction">
               <svg v-if="item.protocol === 'WS'" width="23" height="23" viewBox="0 0 24 24" aria-hidden="true">
@@ -62,10 +63,13 @@ const guides = [
             <span class="id">0{{ item.type }}</span>
           </button>
         </div>
-        <Snippet :snippet="snippet" />
+        <Snippet :snippet="active.snippet" :size-samples="sampleYamls" />
       </div>
       <div class="example-note">
-        <span>{{ active.type === 3 ? '新版示例仅开放状态和登录查询。请替换账号与令牌。' : '替换账号、地址和令牌，保留文件中已有的全局配置。' }}</span>
+        <span class="example-hints">
+          <span :aria-hidden="active.type === 3">替换账号、地址和令牌，保留文件中已有的全局配置。</span>
+          <span :aria-hidden="active.type !== 3">新版示例仅开放状态和登录查询。请替换账号与令牌。</span>
+        </span>
         <a :href="builderLink">自定义这条连接 <span aria-hidden="true">→</span></a>
       </div>
     </section>
@@ -124,6 +128,9 @@ button[aria-pressed=true] .direction { background: var(--vp-c-brand-3); color: v
 .id { margin-left: auto; font: 13px var(--vp-font-family-mono); color: var(--vp-c-text-3); }
 button[aria-pressed=true] .id, button[aria-pressed=true] strong { color: var(--vp-c-brand-1); }
 .example-note { margin-top: 15px; color: var(--vp-c-text-2); font-size: 13px; }
+.example-hints { display: grid; min-width: 0; }
+.example-hints > span { grid-area: 1 / 1; }
+.example-hints > [aria-hidden="true"] { visibility: hidden; }
 .further { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 50px; border-top: 1px solid var(--vp-c-divider); padding: 42px 0 53px; }
 .further svg { color: var(--vp-c-brand-1); }
 .further h3 { font-size: 19px; font-weight: 650; margin: 15px 0 7px; }

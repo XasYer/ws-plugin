@@ -1,7 +1,10 @@
 <script setup>
 import { onUnmounted, ref, watch } from 'vue'
 
-const props = defineProps({ snippet: { type: Object, required: true } })
+const props = defineProps({
+  snippet: { type: Object, required: true },
+  sizeSamples: { type: Array, default: () => [] }
+})
 const code = ref(null)
 const label = ref('复制')
 let timer
@@ -42,7 +45,9 @@ async function copy () {
         {{ label }}
       </button>
     </div>
-    <pre v-if="snippet.yaml" class="language-yaml-preview" tabindex="0"><code ref="code"><template v-for="([key, value], i) in snippet.rows" :key="key"><span class="yaml-key">{{ key }}</span>:<span :class="value.startsWith('&quot;') || value.startsWith('[') ? 'yaml-string' : 'yaml-value'">{{ value ? ' ' + value : '' }}</span>{{ i === snippet.rows.length - 1 ? '' : '\n' }}</template></code></pre>
+    <pre v-if="snippet.yaml" class="language-yaml-preview" :class="{ 'fit-samples': sizeSamples.length }"
+      tabindex="0"><code ref="code"><template v-for="([key, value], i) in snippet.rows" :key="key"><span class="yaml-key">{{ key }}</span>:<span :class="value.startsWith('&quot;') || value.startsWith('[') ? 'yaml-string' : 'yaml-value'">{{ value ? ' ' + value : '' }}</span>{{ i === snippet.rows.length - 1 ? '' : '\n' }}</template></code><code
+        v-for="sample in sizeSamples" :key="sample" aria-hidden="true" :data-sample="sample"></code></pre>
     <div v-else class="error" role="alert">{{ snippet.error }}</div>
   </div>
 </template>
@@ -65,6 +70,11 @@ async function copy () {
   font-size: 14px; line-height: 1.83; font-family: inherit; white-space: pre; border: none;
 }
 .snippet pre { padding: 19px 24px 23px; overflow-x: auto; }
+/* 所有示例在同一个网格内换行，最高的示例决定高度。伪元素不进入可复制的文本。 */
+.snippet pre.fit-samples { display: grid; grid-template-columns: minmax(0, 1fr); }
+.snippet .fit-samples code { grid-area: 1 / 1; white-space: pre-wrap; overflow-wrap: anywhere; }
+.fit-samples [data-sample] { visibility: hidden; }
+.fit-samples [data-sample]::before { content: attr(data-sample); }
 .yaml-key { color: #9ce9d6; }
 .yaml-value { color: #f6b29b; }
 .yaml-string { color: #e2e8ba; }
